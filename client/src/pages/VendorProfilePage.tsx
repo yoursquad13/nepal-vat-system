@@ -16,8 +16,10 @@ import {
   RefreshCw,
   ExternalLink,
   X,
+  Trash2,
 } from 'lucide-react';
 import { api, Vendor, Purchase, Payment } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatNPR } from '../utils/money';
 import {
@@ -30,7 +32,12 @@ export function VendorProfilePage() {
   const { id } = useParams<{ id: string }>();
   const vendorId = Number(id);
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const { success: toastSuccess, error: toastError } = useToast();
+
+  const [deletingPurchase, setDeletingPurchase] = useState<Purchase | null>(null);
+  const [isDeletingPurchase, setIsDeletingPurchase] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [vendor, setVendor] = useState<Vendor | null>(null);
@@ -108,6 +115,24 @@ export function VendorProfilePage() {
     setCopiedBank(true);
     toastSuccess('Bank account number copied to clipboard.', 'Copied');
     setTimeout(() => setCopiedBank(false), 2000);
+  };
+
+  const handleConfirmDeletePurchase = async () => {
+    if (!deletingPurchase) return;
+    setIsDeletingPurchase(true);
+    try {
+      await api.purchases.delete(deletingPurchase.id);
+      toastSuccess(
+        `Purchase ${deletingPurchase.purchase_code} deleted successfully.`,
+        'Purchase Deleted'
+      );
+      setDeletingPurchase(null);
+      await fetchVendorDetails();
+    } catch (err: any) {
+      toastError(err?.message || 'Unable to delete this purchase.', 'Delete Failed');
+    } finally {
+      setIsDeletingPurchase(false);
+    }
   };
 
   const handleOpenEdit = () => {
@@ -460,13 +485,25 @@ export function VendorProfilePage() {
                   purchases.map((p) => (
                     <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-4 py-3 whitespace-nowrap font-semibold">
-                        <Link
-                          to={`/purchases/${p.id}`}
-                          className="font-bold text-indigo-700 hover:underline flex items-center gap-1"
-                        >
-                          {p.purchase_code}
-                          <ExternalLink className="w-3 h-3 text-indigo-400" />
-                        </Link>
+                        <div className="flex items-center gap-1.5">
+                          <Link
+                            to={`/purchases/${p.id}`}
+                            className="font-bold text-indigo-700 hover:underline flex items-center gap-1"
+                          >
+                            {p.purchase_code}
+                            <ExternalLink className="w-3 h-3 text-indigo-400" />
+                          </Link>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingPurchase(p)}
+                              title={`Delete ${p.purchase_code}`}
+                              className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                         {p.bill_number && (
                           <div className="text-[11px] text-slate-400 font-mono">
                             Bill #{p.bill_number}
@@ -501,12 +538,24 @@ export function VendorProfilePage() {
                         <PaymentStatusBadge status={p.payment_status} size="sm" />
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <Link
-                          to={`/purchases/${p.id}`}
-                          className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-semibold text-[11px] transition-colors"
-                        >
-                          Inspect
-                        </Link>
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link
+                            to={`/purchases/${p.id}`}
+                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-semibold text-[11px] transition-colors"
+                          >
+                            Inspect
+                          </Link>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingPurchase(p)}
+                              title={`Delete ${p.purchase_code}`}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -849,6 +898,50 @@ export function VendorProfilePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Purchase Confirmation Modal */}
+      {deletingPurchase && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
+                <Trash2 className="w-4 h-4" />
+                <span>Delete Purchase {deletingPurchase.purchase_code}?</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingPurchase(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              This will remove <strong>{deletingPurchase.purchase_code}</strong>
+              {deletingPurchase.bill_number ? ` (Bill #${deletingPurchase.bill_number})` : ''} —{' '}
+              <strong className="font-mono">{formatNPR(deletingPurchase.total_amount)}</strong> from active records. Purchases with recorded payments or received stock cannot be deleted.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeletingPurchase(null)}
+                disabled={isDeletingPurchase}
+                className="px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeletePurchase}
+                disabled={isDeletingPurchase}
+                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                {isDeletingPurchase ? 'Deleting...' : 'Delete Purchase'}
+              </button>
+            </div>
           </div>
         </div>
       )}

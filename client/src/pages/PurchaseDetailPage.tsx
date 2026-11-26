@@ -19,6 +19,7 @@ import {
   X,
   ExternalLink,
   Layers,
+  Trash2,
 } from 'lucide-react';
 import {
   api,
@@ -92,8 +93,10 @@ export function PurchaseDetailPage() {
   const [vatVerifyNotes, setVatVerifyNotes] = useState<string>('');
   const [processingVatVerify, setProcessingVatVerify] = useState<boolean>(false);
 
-  // Stock Receipt
+  // Stock Receipt & Delete
   const [receivingStock, setReceivingStock] = useState<boolean>(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState<boolean>(false);
+  const [deletingPurchase, setDeletingPurchase] = useState<boolean>(false);
 
   // Fetch Purchase Data
   const fetchPurchaseDetails = useCallback(async () => {
@@ -280,6 +283,19 @@ export function PurchaseDetailPage() {
               <Edit className="w-4 h-4" />
               <span>Edit Particulars</span>
             </Link>
+          )}
+
+          {/* Admin Delete Purchase */}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setDeleteModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              title="Delete Purchase"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete</span>
+            </button>
           )}
 
           {/* Admin Review Trigger (if pending) */}
@@ -788,6 +804,63 @@ export function PurchaseDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Delete Purchase Confirmation Modal */}
+      {deleteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
+                <Trash2 className="w-4 h-4" />
+                <span>Delete Purchase {purchase.purchase_code}?</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              This will remove <strong>{purchase.purchase_code}</strong>
+              {purchase.bill_number ? ` (Bill #${purchase.bill_number})` : ''} —{' '}
+              <strong className="font-mono">{formatNpr(purchase.total_amount)}</strong> from active records. Purchases with recorded payments or received stock cannot be deleted.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                disabled={deletingPurchase}
+                className="px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setDeletingPurchase(true);
+                  try {
+                    await api.purchases.delete(purchase.id);
+                    toastSuccess(
+                      `Purchase ${purchase.purchase_code} deleted successfully.`,
+                      'Purchase Deleted'
+                    );
+                    navigate('/purchases');
+                  } catch (err: any) {
+                    toastError(err?.message || 'Unable to delete this purchase.', 'Delete Failed');
+                    setDeletingPurchase(false);
+                  }
+                }}
+                disabled={deletingPurchase}
+                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                {deletingPurchase ? 'Deleting...' : 'Delete Purchase'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Consolidated VAT Bill Modal */}
       <ConsolidatedVatBillModal

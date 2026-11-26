@@ -12,6 +12,7 @@ import {
   ChevronRight,
   X,
   Calendar,
+  Trash2,
 } from 'lucide-react';
 import { api, Purchase, Vendor, User } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -30,7 +31,9 @@ type PresetType = 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month_bs' 
 
 export function PurchasesPage() {
   const { user } = useAuth();
-  const { error: toastError, info: toastInfo } = useToast();
+  const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
+  const [deletingPurchase, setDeletingPurchase] = useState<Purchase | null>(null);
+  const [isDeletingPurchase, setIsDeletingPurchase] = useState<boolean>(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Filter States
@@ -552,6 +555,18 @@ export function PurchasesPage() {
                             <Eye className="w-3 h-3 text-slate-500" />
                             <span>View</span>
                           </Link>
+
+                          {/* Admin Delete */}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingPurchase(p)}
+                              title={`Delete ${p.purchase_code}`}
+                              className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -611,6 +626,65 @@ export function PurchasesPage() {
           </div>
         </div>
       </div>
+
+      {/* Delete Purchase Confirmation Modal */}
+      {deletingPurchase && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
+                <Trash2 className="w-4 h-4" />
+                <span>Delete Purchase {deletingPurchase.purchase_code}?</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingPurchase(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              This will remove <strong>{deletingPurchase.purchase_code}</strong>
+              {deletingPurchase.bill_number ? ` (Bill #${deletingPurchase.bill_number})` : ''} —{' '}
+              <strong className="font-mono">{formatNpr(deletingPurchase.total_amount)}</strong> from active records. Purchases with recorded payments or received stock cannot be deleted.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeletingPurchase(null)}
+                disabled={isDeletingPurchase}
+                className="px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsDeletingPurchase(true);
+                  try {
+                    await api.purchases.delete(deletingPurchase.id);
+                    toastSuccess(
+                      `Purchase ${deletingPurchase.purchase_code} deleted successfully.`,
+                      'Purchase Deleted'
+                    );
+                    setDeletingPurchase(null);
+                    fetchPurchases();
+                  } catch (err: any) {
+                    toastError(err?.message || 'Unable to delete this purchase.', 'Delete Failed');
+                  } finally {
+                    setIsDeletingPurchase(false);
+                  }
+                }}
+                disabled={isDeletingPurchase}
+                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                {isDeletingPurchase ? 'Deleting...' : 'Delete Purchase'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* File Preview Modal */}
       <FilePreviewModal
