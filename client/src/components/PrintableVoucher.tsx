@@ -23,7 +23,7 @@ export function PrintableVoucher({
     window.print();
   };
 
-  const companyName = company?.company_name || 'Himalayan Trading Suppliers Pvt. Ltd.';
+  const companyName = company?.company_name || 'VAT Ledger';
   const companyAddress = company?.company_address || 'Tripureshwor, Kathmandu, Nepal';
   const companyPan = company?.company_pan || '601234567';
 

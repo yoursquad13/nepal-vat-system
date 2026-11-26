@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { api, User, AppSettings, ApiClientError } from '../api/client';
+import { api, User, AppSettings, ApiClientError, setAuthToken } from '../api/client';
 import { ShieldAlert, Loader2 } from 'lucide-react';
 
 interface AuthContextValue {
@@ -77,7 +77,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (credentials: { username: string; password: string }) => {
-      const res = await api.auth.login(credentials);
+      const res: any = await api.auth.login(credentials);
+      if (res?.token) {
+        setAuthToken(res.token);
+      }
       setUser(res.user);
       try {
         const setRes = await api.settings.get();
@@ -96,6 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.warn('Logout warning:', err);
     } finally {
+      setAuthToken(null);
       setUser(null);
       setSettings(null);
     }
@@ -138,9 +142,8 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 text-slate-600 gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
-        <p className="text-sm font-medium tracking-wide">Authenticating Nepal VAT Session...</p>
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600">
+        <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
       </div>
     );
   }

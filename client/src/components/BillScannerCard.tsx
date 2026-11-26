@@ -9,6 +9,7 @@ import {
   Sparkles,
   Loader2,
   RefreshCw,
+  Camera,
 } from 'lucide-react';
 import { BillExtractionResponse } from '../api/client';
 import { formatNpr } from '../utils/money';
@@ -111,6 +112,7 @@ export function BillScannerCard({
   onInvalidFile,
 }: BillScannerCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -193,11 +195,33 @@ export function BillScannerCard({
 
   return (
     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-      <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+      <div className="flex items-center justify-between border-b border-slate-100 pb-3 gap-2">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
           <Upload className="w-4 h-4 text-emerald-600" />
           <span>Attach Physical VAT Bill / Tax Invoice</span>
         </div>
+        <button
+          type="button"
+          onClick={() => cameraInputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+        >
+          <Camera className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Take Photo</span>
+        </button>
+        <input
+          type="file"
+          ref={cameraInputRef}
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => {
+            const chosen = e.target.files?.[0];
+            e.target.value = '';
+            if (chosen) {
+              handleIncomingRawFile(chosen);
+            }
+          }}
+        />
       </div>
 
       <div

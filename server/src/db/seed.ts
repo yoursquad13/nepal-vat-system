@@ -384,7 +384,7 @@ const isMain = process.argv[1] && (
 );
 
 if (isMain) {
-  const withDemo = process.argv.includes('--demo') || true; // default demo in dev
+  const withDemo = process.argv.includes('--demo');
   seedDatabase({ withDemo })
     .then(() => {
       console.log('[seed] Database seeded successfully.');

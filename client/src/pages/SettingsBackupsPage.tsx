@@ -366,7 +366,7 @@ export function SettingsBackupsPage() {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Himalayan Trading Suppliers Pvt. Ltd."
+                  placeholder="Company Legal Name"
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-hidden focus:border-emerald-500"

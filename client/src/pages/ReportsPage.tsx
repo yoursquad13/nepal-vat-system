@@ -24,6 +24,7 @@ import {
   Download,
 } from 'lucide-react';
 import { api, Vendor } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatNPR } from '../utils/money';
 import { getNowNpt, adToBs, bsToAd } from '../utils/nepaliDate';
@@ -176,6 +177,11 @@ const FISCAL_YEARS = [
 export function ReportsPage() {
   const toast = useToast();
   const todayNpt = useMemo(() => getNowNpt(), []);
+
+  const { settings } = useAuth();
+  const companyName = settings?.company_name
+    ? `${settings.company_name}${settings.company_pan ? ` | PAN: ${settings.company_pan}` : ''}`
+    : 'VAT Ledger';
 
   // Category and selected report
   const [activeCategory, setActiveCategory] = useState<ReportCategory>('purchases');
@@ -858,7 +864,7 @@ export function ReportsPage() {
       <div className="hidden print:block border-b-2 border-slate-900 pb-3 mb-4">
         <h1 className="text-xl font-bold text-slate-900">{reportTitle}</h1>
         <div className="flex justify-between items-center text-xs text-slate-600 mt-1">
-          <span>Himalayan Trading Suppliers Pvt. Ltd. | VAT/PAN: 601234567</span>
+          <span>{companyName || 'VAT Ledger'}</span>
           <span>Generated: {todayNpt.dateBs} BS ({todayNpt.dateAd} AD)</span>
         </div>
       </div>

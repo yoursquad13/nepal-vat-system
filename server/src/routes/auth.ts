@@ -68,6 +68,7 @@ authRouter.post(
 
       res.status(200).json({
         success: true,
+        token,
         user: {
           id: Number(user.id),
           username: user.username,

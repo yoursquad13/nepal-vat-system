@@ -15,8 +15,86 @@ export class ApiClientError extends Error {
   }
 }
 
+const API_BASE_STORAGE_KEY = 'vat_api_base_url';
+const AUTH_TOKEN_STORAGE_KEY = 'vat_auth_token';
+
+export function isNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as any).Capacitor;
+  return Boolean(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+    if (saved && saved.trim()) {
+      return saved.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const envBase = (import.meta as any).env?.VITE_API_BASE_URL;
+  if (typeof envBase === 'string' && envBase.trim()) {
+    return envBase.trim().replace(/\/+$/, '');
+  }
+  return '';
+}
+
+export function setApiBaseUrl(url: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const cleaned = url.trim().replace(/\/+$/, '');
+    if (cleaned) {
+      window.localStorage.setItem(API_BASE_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveApiUrl(endpoint: string): string {
+  if (/^https?:\/\//i.test(endpoint)) return endpoint;
+  const base = getApiBaseUrl();
+  if (!base) return endpoint;
+  return `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+}
+
+export function resolveAuthFileUrl(endpoint: string): string {
+  const full = resolveApiUrl(endpoint);
+  const token = getAuthToken();
+  if (!token || (!isNativeApp() && !getApiBaseUrl())) return full;
+  const sep = full.includes('?') ? '&' : '?';
+  return `${full}${sep}token=${encodeURIComponent(token)}`;
+}
+
 /**
- * Universal JSON/FormData fetch client with credentials included for secure HTTP-only cookies.
+ * Universal JSON/FormData fetch client with credentials included for secure HTTP-only cookies
+ * and Bearer token fallback for native mobile apps.
  */
 export async function apiFetch<T = any>(
   endpoint: string,
@@ -29,7 +107,12 @@ export async function apiFetch<T = any>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(endpoint, {
+  const token = getAuthToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(resolveApiUrl(endpoint), {
     ...options,
     headers,
     credentials: 'include',
@@ -1172,7 +1255,7 @@ export const api = {
           }
         });
       }
-      return `/api/reports/${reportType}/export?${sp.toString()}`;
+      return resolveAuthFileUrl(`/api/reports/${reportType}/export?${sp.toString()}`);
     },
   },
 
@@ -1184,12 +1267,12 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(data),
       }),
-    getDownloadUrl: (filename: string) => `/api/backups/${filename}/download`,
+    getDownloadUrl: (filename: string) => resolveAuthFileUrl(`/api/backups/${filename}/download`),
   },
 
   // File access URLs
   files: {
-    vatBillUrl: (id: number) => `/api/files/vat-bills/${id}`,
-    paymentSlipUrl: (id: number) => `/api/files/payment-slips/${id}`,
+    vatBillUrl: (id: number) => resolveAuthFileUrl(`/api/files/vat-bills/${id}`),
+    paymentSlipUrl: (id: number) => resolveAuthFileUrl(`/api/files/payment-slips/${id}`),
   },
 };

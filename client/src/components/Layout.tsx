@@ -18,7 +18,6 @@ import {
   Menu,
   X,
   Clock,
-  Building,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getNowNpt } from '../utils/nepaliDate';
@@ -65,149 +64,120 @@ export function Layout() {
   }, []);
 
   const navItemClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+    `flex items-center gap-3 px-3 min-h-[40px] rounded-xl text-[13px] font-medium transition-colors ${
       isActive
-        ? 'bg-emerald-600 text-white shadow-xs font-semibold'
-        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+        ? 'bg-slate-900 text-white font-semibold'
+        : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
     }`;
 
-  const companyTitle = settings?.company_name || 'Himalayan Trading';
+  const bottomNavClass = ({ isActive }: { isActive: boolean }) =>
+    `flex flex-col items-center justify-center gap-0.5 flex-1 min-h-[48px] text-[10px] font-medium transition-colors ${
+      isActive ? 'text-emerald-700 font-semibold' : 'text-slate-500'
+    }`;
+
+  const companyTitle = settings?.company_name || 'VAT Ledger';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-900">
-      {/* ============================================================== */}
-      {/* Desktop Persistent Sidebar (Deep Slate #0F172A)                */}
-      {/* ============================================================== */}
-      <aside className="no-print hidden md:flex flex-col w-64 bg-slate-900 text-slate-100 border-r border-slate-800 shrink-0 select-none">
+    <div className="min-h-screen bg-slate-50/70 flex flex-col md:flex-row text-slate-900">
+      {/* Desktop & Tablet Sidebar (Clean Minimalist Light Surface) */}
+      <aside className="no-print hidden md:flex flex-col w-60 bg-white border-r border-slate-200/80 shrink-0 select-none">
         {/* Brand Header */}
-        <div className="h-16 flex items-center gap-3 px-5 border-b border-slate-800">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shadow-sm font-bold text-lg">
+        <div className="h-15 flex items-center gap-2.5 px-4 border-b border-slate-100">
+          <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
             V
           </div>
-          <div className="min-w-0">
-            <h1 className="text-sm font-bold truncate text-slate-100 tracking-tight">
-              {companyTitle}
-            </h1>
-            <p className="text-[11px] text-emerald-400 font-medium">Nepal VAT & Vendor System</p>
-          </div>
+          <span className="text-sm font-semibold truncate text-slate-900 tracking-tight">
+            {companyTitle}
+          </span>
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-          {/* Main Operations */}
-          <div>
-            <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Operations
-            </p>
-            <div className="space-y-1">
-              <NavLink to="/" end className={navItemClass}>
-                <LayoutDashboard className="w-4 h-4 shrink-0" />
-                <span>Dashboard</span>
-              </NavLink>
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          <div className="space-y-0.5">
+            <NavLink to="/" end className={navItemClass}>
+              <LayoutDashboard className="w-4 h-4 shrink-0" />
+              <span>Dashboard</span>
+            </NavLink>
 
-              <NavLink to="/purchases" end className={navItemClass}>
-                <ShoppingCart className="w-4 h-4 shrink-0" />
-                <span>Purchases</span>
-              </NavLink>
+            <NavLink to="/purchases" end className={navItemClass}>
+              <ShoppingCart className="w-4 h-4 shrink-0" />
+              <span>Purchases</span>
+            </NavLink>
 
-              <NavLink to="/purchases/new" className={navItemClass}>
-                <PlusCircle className="w-4 h-4 shrink-0 text-emerald-400" />
-                <span>Add Purchase</span>
-              </NavLink>
+            <NavLink to="/purchases/new" className={navItemClass}>
+              <PlusCircle className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>Add Purchase</span>
+            </NavLink>
 
-              <NavLink to="/vat-pending" className={navItemClass}>
-                <FileClock className="w-4 h-4 shrink-0 text-amber-400" />
-                <span>VAT Pending Bills</span>
-              </NavLink>
-            </div>
+            <NavLink to="/vat-pending" className={navItemClass}>
+              <FileClock className="w-4 h-4 shrink-0" />
+              <span>VAT Bills</span>
+            </NavLink>
           </div>
 
-          {/* Vendors & Inventory */}
-          <div>
-            <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Ledger & Stock
-            </p>
-            <div className="space-y-1">
-              <NavLink to="/vendors" className={navItemClass}>
-                <Building2 className="w-4 h-4 shrink-0" />
-                <span>Vendors</span>
-              </NavLink>
+          <div className="pt-4 border-t border-slate-100 space-y-0.5">
+            <NavLink to="/vendors" className={navItemClass}>
+              <Building2 className="w-4 h-4 shrink-0" />
+              <span>Vendors</span>
+            </NavLink>
 
-              <NavLink to="/inventory" className={navItemClass}>
-                <Boxes className="w-4 h-4 shrink-0" />
-                <span>Inventory & Movements</span>
-              </NavLink>
+            <NavLink to="/inventory" className={navItemClass}>
+              <Boxes className="w-4 h-4 shrink-0" />
+              <span>Inventory</span>
+            </NavLink>
 
-              <NavLink to="/products" className={navItemClass}>
-                <Package className="w-4 h-4 shrink-0" />
-                <span>Products</span>
-              </NavLink>
+            <NavLink to="/products" className={navItemClass}>
+              <Package className="w-4 h-4 shrink-0" />
+              <span>Products</span>
+            </NavLink>
 
-              <NavLink to="/reports" className={navItemClass}>
-                <FileBarChart className="w-4 h-4 shrink-0" />
-                <span>Reports & Exports</span>
-              </NavLink>
-            </div>
+            <NavLink to="/reports" className={navItemClass}>
+              <FileBarChart className="w-4 h-4 shrink-0" />
+              <span>Reports</span>
+            </NavLink>
           </div>
 
-          {/* Admin Restricted Section */}
           {isAdmin && (
-            <div>
-              <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-amber-400/90 mb-2">
-                Admin Controls
-              </p>
-              <div className="space-y-1">
-                <NavLink to="/admin/review" className={navItemClass}>
-                  <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400" />
-                  <span>Review & Approval</span>
-                </NavLink>
+            <div className="pt-4 border-t border-slate-100 space-y-0.5">
+              <NavLink to="/admin/review" className={navItemClass}>
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Review</span>
+              </NavLink>
 
-                <NavLink to="/payments" className={navItemClass}>
-                  <CreditCard className="w-4 h-4 shrink-0 text-indigo-400" />
-                  <span>Vendor Payments</span>
-                </NavLink>
+              <NavLink to="/payments" className={navItemClass}>
+                <CreditCard className="w-4 h-4 shrink-0" />
+                <span>Payments</span>
+              </NavLink>
 
-                <NavLink to="/admin/users" className={navItemClass}>
-                  <Users className="w-4 h-4 shrink-0" />
-                  <span>Users & Staff</span>
-                </NavLink>
+              <NavLink to="/admin/users" className={navItemClass}>
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Users</span>
+              </NavLink>
 
-                <NavLink to="/admin/settings" className={navItemClass}>
-                  <Settings className="w-4 h-4 shrink-0" />
-                  <span>Company Settings</span>
-                </NavLink>
-              </div>
+              <NavLink to="/admin/settings" className={navItemClass}>
+                <Settings className="w-4 h-4 shrink-0" />
+                <span>Settings</span>
+              </NavLink>
             </div>
           )}
         </nav>
 
-        {/* User Footer Card */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950/50">
-          <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-800/60">
+        {/* User Footer */}
+        <div className="p-3 border-t border-slate-100">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/70">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-100 truncate">
+              <p className="text-xs font-semibold text-slate-900 truncate">
                 {user?.fullName || 'User'}
               </p>
-              <div className="flex items-center gap-1.5 mt-0.5">
-                <span
-                  className={`inline-block px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold ${
-                    isAdmin
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                  }`}
-                >
-                  {user?.role}
-                </span>
-                <span className="text-[10px] text-slate-400 truncate font-mono">
-                  @{user?.username}
-                </span>
-              </div>
+              <p className="text-[11px] text-slate-500 truncate font-mono">
+                {user?.role}
+              </p>
             </div>
 
             <button
               type="button"
               onClick={logout}
-              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-700/60 rounded-md transition-colors"
+              className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
               title="Sign Out"
               aria-label="Sign Out"
             >
@@ -217,34 +187,33 @@ export function Layout() {
         </div>
       </aside>
 
-      {/* ============================================================== */}
-      {/* Mobile Drawer Slide-over                                       */}
-      {/* ============================================================== */}
+      {/* Mobile Slide-Over Drawer */}
       {mobileMenuOpen && (
         <div className="no-print fixed inset-0 z-50 md:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs animate-fade-in"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs animate-fade-in"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative w-72 max-w-[85vw] bg-slate-900 text-slate-100 flex flex-col h-full shadow-2xl z-10 animate-slide-up">
-            <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center font-bold text-white">
+          <div className="relative w-72 max-w-[85vw] bg-white text-slate-900 flex flex-col h-full shadow-2xl z-10 animate-slide-up">
+            <div className="h-15 flex items-center justify-between px-4 border-b border-slate-100 pt-[env(safe-area-inset-top)]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center font-bold text-white text-sm shrink-0">
                   V
                 </div>
-                <span className="font-bold text-sm truncate">{companyTitle}</span>
+                <span className="font-semibold text-sm truncate">{companyTitle}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-2 text-slate-400 hover:text-white"
+                className="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-slate-900 rounded-xl"
+                aria-label="Close menu"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <nav className="flex-1 overflow-y-auto p-3 space-y-4">
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <NavLink to="/" end className={navItemClass}>
                   <LayoutDashboard className="w-4 h-4" />
                   <span>Dashboard</span>
@@ -254,12 +223,12 @@ export function Layout() {
                   <span>Purchases</span>
                 </NavLink>
                 <NavLink to="/purchases/new" className={navItemClass}>
-                  <PlusCircle className="w-4 h-4 text-emerald-400" />
+                  <PlusCircle className="w-4 h-4 text-emerald-600" />
                   <span>Add Purchase</span>
                 </NavLink>
                 <NavLink to="/vat-pending" className={navItemClass}>
-                  <FileClock className="w-4 h-4 text-amber-400" />
-                  <span>VAT Pending Bills</span>
+                  <FileClock className="w-4 h-4" />
+                  <span>VAT Bills</span>
                 </NavLink>
                 <NavLink to="/vendors" className={navItemClass}>
                   <Building2 className="w-4 h-4" />
@@ -280,17 +249,14 @@ export function Layout() {
               </div>
 
               {isAdmin && (
-                <div className="pt-2 border-t border-slate-800 space-y-1">
-                  <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                    Admin
-                  </p>
+                <div className="pt-3 border-t border-slate-100 space-y-0.5">
                   <NavLink to="/admin/review" className={navItemClass}>
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Review & Approval</span>
+                    <span>Review</span>
                   </NavLink>
                   <NavLink to="/payments" className={navItemClass}>
                     <CreditCard className="w-4 h-4" />
-                    <span>Vendor Payments</span>
+                    <span>Payments</span>
                   </NavLink>
                   <NavLink to="/admin/users" className={navItemClass}>
                     <Users className="w-4 h-4" />
@@ -298,21 +264,22 @@ export function Layout() {
                   </NavLink>
                   <NavLink to="/admin/settings" className={navItemClass}>
                     <Settings className="w-4 h-4" />
-                    <span>Company Settings</span>
+                    <span>Settings</span>
                   </NavLink>
                 </div>
               )}
             </nav>
 
-            <div className="p-3 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold">{user?.fullName}</p>
-                <p className="text-[10px] text-slate-400">{user?.role}</p>
+            <div className="p-3 border-t border-slate-100 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">{user?.fullName}</p>
+                <p className="text-[11px] text-slate-500 font-mono">{user?.role}</p>
               </div>
               <button
                 type="button"
                 onClick={logout}
-                className="p-2 text-rose-400 hover:bg-slate-800 rounded-md"
+                className="w-10 h-10 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
+                aria-label="Sign Out"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -321,78 +288,112 @@ export function Layout() {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* Main Content Area + Sticky Top Header                          */}
-      {/* ============================================================== */}
+      {/* Main Content Area + Sticky Top Header */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Sticky Header */}
-        <header className="no-print sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3 shadow-2xs">
-          {/* Mobile Hamburger & Breadcrumb */}
-          <div className="flex items-center gap-3">
+        <header className="no-print sticky top-0 z-30 min-h-[60px] pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-3 sm:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100"
-              aria-label="Open mobile menu"
+              className="md:hidden w-10 h-10 -ml-1 flex items-center justify-center text-slate-600 hover:text-slate-900 rounded-xl hover:bg-slate-100"
+              aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <div className="hidden sm:flex items-center gap-2 text-xs font-medium text-slate-500">
-              <Building className="w-3.5 h-3.5 text-slate-400" />
-              <span className="font-semibold text-slate-700 truncate max-w-[200px]">
+            <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
+              <span className="font-semibold text-slate-900 truncate max-w-[160px] sm:max-w-[220px]">
                 {companyTitle}
               </span>
-              <span className="text-slate-300">/</span>
-              <span className="font-mono text-slate-600">FY {currentTimeNpt.fiscalYear}</span>
+              <span className="hidden sm:inline text-slate-300">/</span>
+              <span className="hidden sm:inline font-mono text-slate-500">
+                FY {currentTimeNpt.fiscalYear}
+              </span>
             </div>
           </div>
 
-          {/* Center / Right Header Badges & Search Trigger */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2">
             {/* Live BS Date & NPT Clock */}
-            <div className="hidden lg:flex items-center gap-2 px-3 py-1 bg-slate-100 border border-slate-200 rounded-lg text-xs tabular-nums text-slate-700">
+            <div className="hidden lg:flex items-center gap-2 px-3 h-9 bg-slate-50 border border-slate-200/80 rounded-xl text-xs tabular-nums text-slate-700">
               <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span className="font-semibold text-slate-900">{currentTimeNpt.dateBs} BS</span>
+              <span className="font-medium text-slate-900">{currentTimeNpt.dateBs} BS</span>
               <span className="text-slate-300">|</span>
-              <span className="text-slate-500 font-mono">{currentTimeNpt.timeNpt} NPT</span>
+              <span className="text-slate-500 font-mono">{currentTimeNpt.timeNpt}</span>
             </div>
 
-            {/* Quick Search Trigger (Cmd+K) */}
+            {/* Quick Search Trigger */}
             <button
               type="button"
               onClick={() => setSearchModalOpen(true)}
-              className="flex items-center gap-2 px-3 py-1.5 text-xs text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+              className="flex items-center justify-center gap-2 min-w-[40px] h-10 sm:h-9 px-2.5 sm:px-3 text-xs text-slate-500 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl cursor-pointer"
+              aria-label="Search records"
             >
               <Search className="w-4 h-4 text-slate-400" />
-              <span className="hidden sm:inline">Search records...</span>
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-white rounded border border-slate-200 shadow-2xs">
+              <span className="hidden sm:inline">Search</span>
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-slate-400 bg-white rounded border border-slate-200">
                 ⌘K
               </kbd>
             </button>
 
-            {/* Role Indicator & User Name */}
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs uppercase shadow-2xs">
+            {/* User Avatar */}
+            <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-200/80">
+              <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-semibold text-xs uppercase">
                 {user?.fullName?.charAt(0) || 'U'}
               </div>
-              <div className="hidden sm:block text-left">
+              <div className="text-left">
                 <p className="text-xs font-semibold text-slate-900 leading-tight">
                   {user?.fullName}
                 </p>
-                <p className="text-[10px] font-mono font-medium text-emerald-700">
-                  {user?.role}
-                </p>
+                <p className="text-[10px] font-mono text-slate-500">{user?.role}</p>
               </div>
             </div>
           </div>
         </header>
 
         {/* Page Content Body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
+
+      {/* Native Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] flex items-center justify-around"
+      >
+        <NavLink to="/" end className={bottomNavClass}>
+          <LayoutDashboard className="w-5 h-5" />
+          <span>Home</span>
+        </NavLink>
+
+        <NavLink to="/purchases" end className={bottomNavClass}>
+          <ShoppingCart className="w-5 h-5" />
+          <span>Purchases</span>
+        </NavLink>
+
+        <NavLink
+          to="/purchases/new"
+          className="flex flex-col items-center justify-center flex-1 min-h-[48px]"
+        >
+          <span className="w-11 h-11 -mt-4 rounded-2xl bg-slate-900 text-white shadow-md flex items-center justify-center">
+            <PlusCircle className="w-5 h-5 text-emerald-400" />
+          </span>
+        </NavLink>
+
+        <NavLink to="/vat-pending" className={bottomNavClass}>
+          <FileClock className="w-5 h-5" />
+          <span>VAT Bills</span>
+        </NavLink>
+
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 min-h-[48px] text-[10px] font-medium text-slate-500"
+        >
+          <Menu className="w-5 h-5" />
+          <span>More</span>
+        </button>
+      </nav>
 
       {/* Global Search Modal */}
       <GlobalSearchModal

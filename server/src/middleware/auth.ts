@@ -39,7 +39,11 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   try {
     const cookieToken = req.cookies?.[AUTH_COOKIE_NAME];
     const headerToken = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-    const token = cookieToken || headerToken;
+    const queryToken =
+      req.method === 'GET' && typeof req.query?.token === 'string' && req.query.token.trim()
+        ? req.query.token.trim()
+        : undefined;
+    const token = cookieToken || headerToken || queryToken;
 
     if (!token) {
       throw ApiError.unauthorized('Authentication required');
