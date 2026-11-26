@@ -18,12 +18,15 @@ import {
   Eye,
   X,
   ExternalLink,
+  Layers,
 } from 'lucide-react';
 import {
   api,
   Purchase,
   PurchaseItem,
   VatBill,
+  ConsolidatedVatBill,
+  Vendor,
   Payment,
   ActivityLog,
   AppSettings,
@@ -41,6 +44,7 @@ import { FilePreviewModal } from '../components/FilePreviewModal';
 import { PrintableVoucher } from '../components/PrintableVoucher';
 import { BsAdDatePicker, BsAdDateValue } from '../components/BsAdDatePicker';
 import { ApprovePurchaseModal } from '../components/ApprovePurchaseModal';
+import { ConsolidatedVatBillModal } from '../components/ConsolidatedVatBillModal';
 
 export function PurchaseDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -54,6 +58,10 @@ export function PurchaseDetailPage() {
   const [purchase, setPurchase] = useState<Purchase | null>(null);
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [vatBills, setVatBills] = useState<VatBill[]>([]);
+  const [consolidatedVatBill, setConsolidatedVatBill] = useState<ConsolidatedVatBill | null>(null);
+  const [vendorsList, setVendorsList] = useState<Vendor[]>([]);
+  const [consolidatedModalOpen, setConsolidatedModalOpen] = useState<boolean>(false);
+  const [managingConsolidated, setManagingConsolidated] = useState<boolean>(false);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [companySettings, setCompanySettings] = useState<AppSettings | null>(null);
@@ -96,17 +104,20 @@ export function PurchaseDetailPage() {
 
     setLoading(true);
     try {
-      const [res, settingsRes] = await Promise.all([
+      const [res, settingsRes, vendorsRes] = await Promise.all([
         api.purchases.get(purchaseId),
         api.settings.get().catch(() => ({ settings: null })),
+        api.vendors.list({ is_active: true }).catch(() => ({ vendors: [] })),
       ]);
 
       setPurchase(res.purchase);
       setItems(res.items || []);
       setVatBills(res.vat_bills || []);
+      setConsolidatedVatBill(res.consolidated_vat_bill || null);
       setPayments(res.payments || []);
       setActivityLogs(res.activity_logs || []);
       if (settingsRes?.settings) setCompanySettings(settingsRes.settings);
+      if (vendorsRes?.vendors) setVendorsList(vendorsRes.vendors);
     } catch (err: any) {
       toastError(err.message || 'Unable to retrieve purchase particulars.', 'Error loading purchase');
       navigate('/purchases');
@@ -613,22 +624,89 @@ export function PurchaseDetailPage() {
 
           {/* Attached VAT Bills Gallery & Delayed Upload */}
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <FileCheck2 className="w-4 h-4 text-emerald-600" />
                 <span>Physical VAT Bill</span>
               </div>
 
-              {/* Upload VAT Bill Button */}
-              <button
-                type="button"
-                onClick={() => setUploadModalOpen(true)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Upload Bill</span>
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManagingConsolidated(false);
+                    setConsolidatedModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                  title="Link this and other estimated purchases to 1 consolidated VAT bill"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Consolidated Bill</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUploadModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Bill</span>
+                </button>
+              </div>
             </div>
+
+            {consolidatedVatBill && (
+              <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900">
+                    <Layers className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>
+                      Consolidated VAT Bill {consolidatedVatBill.vat_bill_number || `#${consolidatedVatBill.id}`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagingConsolidated(true);
+                      setConsolidatedModalOpen(true);
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    Manage ({consolidatedVatBill.linked_count})
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-700">
+                  <span>
+                    Bill Total: <strong>{formatNpr(consolidatedVatBill.total_amount)}</strong>
+                  </span>
+                  <span>
+                    Linked ({consolidatedVatBill.linked_count}):{' '}
+                    <strong className="text-emerald-800">
+                      {formatNpr(consolidatedVatBill.linked_total_amount)}
+                    </strong>
+                  </span>
+                </div>
+                <div className="space-y-1 pt-1 border-t border-emerald-200/70">
+                  {consolidatedVatBill.linked_purchases.map((lp) => (
+                    <Link
+                      key={lp.id}
+                      to={`/purchases/${lp.id}`}
+                      className={`flex items-center justify-between px-2 py-1 rounded text-[11px] transition-colors ${
+                        lp.id === purchase.id
+                          ? 'bg-emerald-100/80 font-bold text-emerald-950'
+                          : 'hover:bg-white text-slate-700'
+                      }`}
+                    >
+                      <span className="font-mono">
+                        {lp.purchase_code} • {lp.purchase_date_bs}
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        {formatNpr(lp.total_amount)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {vatBills.length === 0 ? (
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-center space-y-2">
@@ -710,6 +788,22 @@ export function PurchaseDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Consolidated VAT Bill Modal */}
+      <ConsolidatedVatBillModal
+        open={consolidatedModalOpen}
+        onClose={() => {
+          setConsolidatedModalOpen(false);
+          setManagingConsolidated(false);
+        }}
+        onSaved={() => {
+          fetchPurchaseDetails();
+        }}
+        vendors={vendorsList}
+        initialVendorId={purchase.vendor_id}
+        initialPurchaseIds={[purchase.id]}
+        existingBill={managingConsolidated ? consolidatedVatBill : null}
+      />
 
       {/* Printable Voucher Modal Viewer */}
       {showVoucher && (

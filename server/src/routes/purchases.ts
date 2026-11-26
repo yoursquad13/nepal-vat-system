@@ -163,6 +163,7 @@ function formatVatBill(bill: any) {
     ...bill,
     id: Number(bill.id),
     purchase_id: Number(bill.purchase_id),
+    consolidated_vat_bill_id: bill.consolidated_vat_bill_id ? Number(bill.consolidated_vat_bill_id) : null,
     file_size: Number(bill.file_size),
     uploaded_by: bill.uploaded_by ? Number(bill.uploaded_by) : null,
     reviewed_by: bill.reviewed_by ? Number(bill.reviewed_by) : null,
@@ -220,9 +221,17 @@ purchasesRouter.get(
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
       const vendorId = req.query.vendorId || req.query.vendor_id;
       const fiscalYear = req.query.fiscalYear || req.query.fiscal_year;
+      const statusParam = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : 'PENDING';
+
+      let statusCondition = "p.vat_bill_status = 'VAT BILL PENDING'";
+      if (statusParam === 'REJECTED') {
+        statusCondition = "p.vat_bill_status = 'VAT BILL REJECTED'";
+      } else if (statusParam === 'ALL') {
+        statusCondition = "p.vat_bill_status IN ('VAT BILL PENDING', 'VAT BILL REJECTED')";
+      }
 
       const conditions: string[] = [
-        "p.vat_bill_status = 'VAT BILL PENDING'",
+        statusCondition,
         'p.is_deleted = FALSE',
       ];
       const values: any[] = [];
@@ -547,10 +556,94 @@ purchasesRouter.get(
         [id]
       );
 
+      // Consolidated VAT Bill details (if current VAT bill is part of a consolidated multi-purchase VAT bill)
+      let consolidated_vat_bill = null;
+      const currentConsolidatedBill = vat_bills.find(
+        (b: any) => b.is_current && b.consolidated_vat_bill_id
+      );
+      if (currentConsolidatedBill?.consolidated_vat_bill_id) {
+        const consId = Number(currentConsolidatedBill.consolidated_vat_bill_id);
+        const consRes = await pool.query(
+          `SELECT c.*, v.company_name AS vendor_name
+           FROM consolidated_vat_bills c
+           JOIN vendors v ON c.vendor_id = v.id
+           WHERE c.id = $1`,
+          [consId]
+        );
+        if (consRes.rows.length > 0) {
+          const cons = consRes.rows[0];
+          const siblingsRes = await pool.query(
+            `SELECT
+               vb.id AS vat_bill_id,
+               p.id,
+               p.purchase_code,
+               p.bill_number,
+               p.product_summary,
+               p.purchase_date_bs,
+               p.purchase_date_ad,
+               p.tax_type,
+               p.purchase_amount,
+               p.vat_amount,
+               p.total_amount,
+               p.vat_bill_status,
+               p.review_status,
+               p.payment_status
+             FROM vat_bills vb
+             JOIN purchases p ON vb.purchase_id = p.id
+             WHERE vb.consolidated_vat_bill_id = $1
+               AND vb.is_current = TRUE
+               AND p.is_deleted = FALSE
+             ORDER BY p.purchase_date_ad ASC, p.id ASC`,
+            [consId]
+          );
+          const linkedPurchases = siblingsRes.rows.map((r) => ({
+            id: Number(r.id),
+            vat_bill_id: Number(r.vat_bill_id),
+            purchase_code: r.purchase_code,
+            bill_number: r.bill_number,
+            product_summary: r.product_summary,
+            purchase_date_bs: r.purchase_date_bs,
+            purchase_date_ad: formatDateString(r.purchase_date_ad),
+            tax_type: r.tax_type,
+            purchase_amount: Number(r.purchase_amount),
+            vat_amount: Number(r.vat_amount),
+            total_amount: Number(r.total_amount),
+            vat_bill_status: r.vat_bill_status,
+            review_status: r.review_status,
+            payment_status: r.payment_status,
+          }));
+          const linkedTotal = Number(
+            linkedPurchases.reduce((acc, p) => acc + p.total_amount, 0).toFixed(2)
+          );
+          consolidated_vat_bill = {
+            id: Number(cons.id),
+            vendor_id: Number(cons.vendor_id),
+            vendor_name: cons.vendor_name,
+            vat_bill_number: cons.vat_bill_number,
+            bill_date_ad: formatDateString(cons.bill_date_ad),
+            bill_date_bs: cons.bill_date_bs,
+            taxable_amount: Number(cons.taxable_amount || 0),
+            vat_amount: Number(cons.vat_amount || 0),
+            total_amount: Number(cons.total_amount || 0),
+            original_name: cons.original_name,
+            file_name: cons.file_name,
+            file_size: Number(cons.file_size),
+            status: cons.status,
+            notes: cons.notes,
+            linked_purchases: linkedPurchases,
+            linked_count: linkedPurchases.length,
+            linked_total_amount: linkedTotal,
+            variance_amount: Number((Number(cons.total_amount || 0) - linkedTotal).toFixed(2)),
+            sample_vat_bill_id: linkedPurchases.length > 0 ? linkedPurchases[0].vat_bill_id : null,
+          };
+        }
+      }
+
       res.json({
         purchase,
         items,
         vat_bills,
+        consolidated_vat_bill,
         payments,
         activity_logs: logsRes.rows,
       });

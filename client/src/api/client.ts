@@ -210,6 +210,7 @@ export interface VatBill {
   bill_date_ad: string | null;
   bill_date_bs: string | null;
   vat_bill_number: string | null;
+  consolidated_vat_bill_id?: number | null;
   status: 'PENDING' | 'RECEIVED' | 'VERIFIED' | 'REJECTED';
   review_notes: string | null;
   uploaded_by: number | null;
@@ -217,6 +218,58 @@ export interface VatBill {
   reviewed_by: number | null;
   reviewed_at: string | null;
   is_current: boolean;
+}
+
+export interface ConsolidatedLinkedPurchase {
+  id: number;
+  vat_bill_id: number;
+  purchase_code: string;
+  bill_number: string | null;
+  product_summary: string;
+  purchase_date_ad: string | null;
+  purchase_date_bs: string;
+  tax_type: TaxType;
+  vat_calc_mode?: VatCalcMode;
+  discount_amount?: number;
+  purchase_amount: number;
+  vat_amount: number;
+  total_amount: number;
+  review_status: ReviewStatus;
+  vat_bill_status: VatBillStatus;
+  payment_status: PaymentStatus;
+}
+
+export interface ConsolidatedVatBill {
+  id: number;
+  vendor_id: number;
+  vendor_name?: string;
+  vendor_pan?: string | null;
+  vendor_vat?: string | null;
+  vendor_phone?: string | null;
+  vat_bill_number: string | null;
+  bill_date_ad: string | null;
+  bill_date_bs: string | null;
+  taxable_amount: number;
+  vat_amount: number;
+  total_amount: number;
+  file_name: string;
+  original_name: string;
+  mime_type?: string;
+  file_size: number;
+  status: 'RECEIVED' | 'VERIFIED' | 'REJECTED';
+  notes: string | null;
+  review_notes?: string | null;
+  uploaded_by?: number | null;
+  uploaded_by_name?: string | null;
+  uploaded_at?: string;
+  reviewed_by?: number | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
+  linked_purchases: ConsolidatedLinkedPurchase[];
+  linked_count: number;
+  linked_total_amount: number;
+  variance_amount: number;
+  sample_vat_bill_id: number | null;
 }
 
 export interface PaymentSlip {
@@ -838,6 +891,7 @@ export const api = {
       q?: string;
       vendorId?: number;
       fiscalYear?: string;
+      status?: 'PENDING' | 'REJECTED' | 'ALL';
       minDays?: number;
       maxDays?: number;
     }) => {
@@ -845,6 +899,7 @@ export const api = {
       if (params?.q) sp.set('q', params.q);
       if (params?.vendorId) sp.set('vendorId', String(params.vendorId));
       if (params?.fiscalYear) sp.set('fiscalYear', params.fiscalYear);
+      if (params?.status) sp.set('status', params.status);
       if (params?.minDays) sp.set('minDays', String(params.minDays));
       if (params?.maxDays) sp.set('maxDays', String(params.maxDays));
       return apiFetch<{ purchases: Purchase[]; total: number }>(`/api/purchases/vat-pending?${sp.toString()}`);
@@ -854,6 +909,7 @@ export const api = {
         purchase: Purchase;
         items: PurchaseItem[];
         vat_bills: VatBill[];
+        consolidated_vat_bill?: ConsolidatedVatBill | null;
         payments: Payment[];
         activity_logs: ActivityLog[];
       }>(`/api/purchases/${id}`),
@@ -947,6 +1003,50 @@ export const api = {
 
   // VAT Bills
   vatBills: {
+    listConsolidated: (params?: { vendorId?: number; status?: string; q?: string }) => {
+      const sp = new URLSearchParams();
+      if (params?.vendorId) sp.set('vendorId', String(params.vendorId));
+      if (params?.status) sp.set('status', params.status);
+      if (params?.q) sp.set('q', params.q);
+      return apiFetch<{ consolidated_vat_bills: ConsolidatedVatBill[]; total: number }>(
+        `/api/vat-bills/consolidated?${sp.toString()}`
+      );
+    },
+    createConsolidated: (formData: FormData) =>
+      apiFetch<{ message: string; consolidated_vat_bill: ConsolidatedVatBill }>(
+        '/api/vat-bills/consolidated',
+        {
+          method: 'POST',
+          body: formData,
+        }
+      ),
+    updateConsolidatedLinks: (
+      id: number,
+      data: { purchase_ids: number[]; convert_non_vat_to_vat?: boolean }
+    ) =>
+      apiFetch<{ message: string; consolidated_vat_bill: ConsolidatedVatBill }>(
+        `/api/vat-bills/consolidated/${id}/links`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(data),
+        }
+      ),
+    verifyConsolidated: (id: number, data?: { review_notes?: string; notes?: string }) =>
+      apiFetch<{ message: string; consolidated_vat_bill: ConsolidatedVatBill }>(
+        `/api/vat-bills/consolidated/${id}/verify`,
+        {
+          method: 'POST',
+          body: JSON.stringify(data || {}),
+        }
+      ),
+    rejectConsolidated: (id: number, data?: { review_notes?: string; reason?: string; notes?: string }) =>
+      apiFetch<{ message: string; consolidated_vat_bill: ConsolidatedVatBill }>(
+        `/api/vat-bills/consolidated/${id}/reject`,
+        {
+          method: 'POST',
+          body: JSON.stringify(data || {}),
+        }
+      ),
     verify: (id: number, data?: { review_notes?: string; notes?: string }) =>
       apiFetch<{ message: string; vat_bill: VatBill; purchase?: Purchase }>(`/api/vat-bills/${id}/verify`, {
         method: 'POST',

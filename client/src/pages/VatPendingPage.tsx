@@ -11,19 +11,52 @@ import {
   ExternalLink,
   Clock,
   ShieldAlert,
+  Layers,
+  Eye,
+  CheckCircle2,
+  AlertTriangle,
+  Link2,
+  Check,
 } from 'lucide-react';
-import { api, Purchase, Vendor } from '../api/client';
+import { api, Purchase, Vendor, ConsolidatedVatBill } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatNpr } from '../utils/money';
 import { VatStatusBadge } from '../components/StatusBadges';
 import { BsAdDatePicker, BsAdDateValue } from '../components/BsAdDatePicker';
+import { FilePreviewModal } from '../components/FilePreviewModal';
+import { ConsolidatedVatBillModal } from '../components/ConsolidatedVatBillModal';
 
 export function VatPendingPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
+
+  const [activeTab, setActiveTab] = useState<'PENDING_LIST' | 'CONSOLIDATED'>('PENDING_LIST');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'REJECTED'>('ALL');
 
   const [loading, setLoading] = useState<boolean>(true);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
+
+  // Consolidated VAT bills state
+  const [consolidatedBills, setConsolidatedBills] = useState<ConsolidatedVatBill[]>([]);
+  const [loadingConsolidated, setLoadingConsolidated] = useState<boolean>(false);
+
+  // Row selection for bulk linking
+  const [selectedPurchaseIds, setSelectedPurchaseIds] = useState<number[]>([]);
+
+  // Consolidated Modal state
+  const [consolidatedModalOpen, setConsolidatedModalOpen] = useState<boolean>(false);
+  const [consolidatedInitialVendorId, setConsolidatedInitialVendorId] = useState<number | null>(null);
+  const [consolidatedInitialIds, setConsolidatedInitialIds] = useState<number[]>([]);
+  const [editingConsolidatedBill, setEditingConsolidatedBill] = useState<ConsolidatedVatBill | null>(null);
+
+  // Preview Modal
+  const [previewOpen, setPreviewOpen] = useState<boolean>(false);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [previewFilename, setPreviewFilename] = useState<string>('');
+  const [previewTitle, setPreviewTitle] = useState<string>('');
 
   // Filters
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -56,11 +89,11 @@ export function VatPendingPage() {
     };
   }, []);
 
-  // Fetch VAT Pending Purchases
+  // Fetch VAT Pending / Rejected Purchases
   const fetchVatPending = useCallback(async () => {
     setLoading(true);
     try {
-      const params: Record<string, any> = {};
+      const params: Record<string, any> = { status: statusFilter };
       if (searchQuery.trim()) params.q = searchQuery.trim();
       if (selectedVendorId) params.vendorId = Number(selectedVendorId);
       if (selectedFiscalYear.trim()) params.fiscalYear = selectedFiscalYear.trim();
@@ -73,11 +106,96 @@ export function VatPendingPage() {
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, selectedVendorId, selectedFiscalYear, toastError]);
+  }, [statusFilter, searchQuery, selectedVendorId, selectedFiscalYear, toastError]);
+
+  const fetchConsolidated = useCallback(async () => {
+    setLoadingConsolidated(true);
+    try {
+      const params: { vendorId?: number; q?: string } = {};
+      if (selectedVendorId) params.vendorId = Number(selectedVendorId);
+      if (searchQuery.trim()) params.q = searchQuery.trim();
+      const res = await api.vatBills.listConsolidated(params);
+      setConsolidatedBills(res.consolidated_vat_bills || []);
+    } catch (err: any) {
+      toastError(err.message || 'Failed to load consolidated VAT bills.', 'Error');
+    } finally {
+      setLoadingConsolidated(false);
+    }
+  }, [selectedVendorId, searchQuery, toastError]);
 
   useEffect(() => {
     fetchVatPending();
   }, [fetchVatPending]);
+
+  useEffect(() => {
+    fetchConsolidated();
+  }, [fetchConsolidated]);
+
+  const handleRefreshAll = () => {
+    fetchVatPending();
+    fetchConsolidated();
+  };
+
+  const toggleSelectPurchase = (id: number) => {
+    setSelectedPurchaseIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleOpenConsolidatedCreate = (preselectedIds: number[] = []) => {
+    let initialVendor: number | null = selectedVendorId ? Number(selectedVendorId) : null;
+    if (preselectedIds.length > 0) {
+      const selectedRows = purchases.filter((p) => preselectedIds.includes(p.id));
+      const distinctVendors = Array.from(new Set(selectedRows.map((p) => p.vendor_id)));
+      if (distinctVendors.length > 1) {
+        toastInfo(
+          'Please select purchases from the same vendor to link them to one consolidated VAT bill.',
+          'Multiple Vendors Selected'
+        );
+        return;
+      }
+      if (distinctVendors.length === 1) {
+        initialVendor = distinctVendors[0];
+      }
+    }
+    setEditingConsolidatedBill(null);
+    setConsolidatedInitialVendorId(initialVendor);
+    setConsolidatedInitialIds(preselectedIds);
+    setConsolidatedModalOpen(true);
+  };
+
+  const handleOpenManageLinks = (bill: ConsolidatedVatBill) => {
+    setEditingConsolidatedBill(bill);
+    setConsolidatedInitialVendorId(bill.vendor_id);
+    setConsolidatedInitialIds(bill.linked_purchases.map((p) => p.id));
+    setConsolidatedModalOpen(true);
+  };
+
+  const handleVerifyConsolidated = async (bill: ConsolidatedVatBill) => {
+    try {
+      await api.vatBills.verifyConsolidated(bill.id);
+      toastSuccess(
+        `Consolidated VAT Bill ${bill.vat_bill_number || `#${bill.id}`} verified across ${bill.linked_count} purchase(s).`,
+        'Verified'
+      );
+      handleRefreshAll();
+    } catch (err: any) {
+      toastError(err?.message || 'Unable to verify consolidated VAT bill.', 'Verification Failed');
+    }
+  };
+
+  const handleRejectConsolidated = async (bill: ConsolidatedVatBill) => {
+    try {
+      await api.vatBills.rejectConsolidated(bill.id);
+      toastSuccess(
+        `Consolidated VAT Bill ${bill.vat_bill_number || `#${bill.id}`} rejected.`,
+        'Rejected'
+      );
+      handleRefreshAll();
+    } catch (err: any) {
+      toastError(err?.message || 'Unable to reject consolidated VAT bill.', 'Action Failed');
+    }
+  };
 
   // Aging Bracket Filter on client
   const filteredPurchases = useMemo(() => {
@@ -174,15 +292,81 @@ export function VatPendingPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={fetchVatPending}
-          disabled={loading}
-          className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer self-start sm:self-auto"
-          title="Refresh List"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-600' : ''}`} />
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => handleOpenConsolidatedCreate(selectedPurchaseIds)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+          >
+            <Layers className="w-4 h-4" />
+            <span>
+              {selectedPurchaseIds.length > 0
+                ? `Link Selected (${selectedPurchaseIds.length}) to 1 VAT Bill`
+                : '+ Link Consolidated VAT Bill'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            disabled={loading || loadingConsolidated}
+            className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+            title="Refresh List"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading || loadingConsolidated ? 'animate-spin text-emerald-600' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab('PENDING_LIST')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'PENDING_LIST'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Pending &amp; Rejected Bills ({totalCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('CONSOLIDATED')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'CONSOLIDATED'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Consolidated VAT Bills ({consolidatedBills.length})</span>
+          </button>
+        </div>
+
+        {activeTab === 'PENDING_LIST' && (
+          <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[11px] font-semibold">
+            {(['ALL', 'PENDING', 'REJECTED'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(st);
+                  setSelectedPurchaseIds([]);
+                }}
+                className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                  statusFilter === st
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st === 'ALL' ? 'Pending + Rejected' : st === 'PENDING' ? 'Pending Only' : 'Rejected Only'}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Summary KPI Banner */}
@@ -303,12 +487,213 @@ export function VatPendingPage() {
         </div>
       </div>
 
-      {/* VAT Pending Aging Table */}
+      {/* Consolidated VAT Bills Tab View */}
+      {activeTab === 'CONSOLIDATED' ? (
+        <div className="space-y-4">
+          {loadingConsolidated ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-xs text-slate-400">
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-600 mb-2" />
+              <span>Loading consolidated VAT bills...</span>
+            </div>
+          ) : consolidatedBills.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-3">
+              <Layers className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-sm font-semibold text-slate-700">No consolidated VAT bills yet</p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                When a vendor issues one official Tax Invoice covering multiple estimated slips (2, 3, 4, 5, 6+ purchases), link them together here.
+              </p>
+              <button
+                type="button"
+                onClick={() => handleOpenConsolidatedCreate([])}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                <Layers className="w-4 h-4" />
+                <span>+ Link Consolidated VAT Bill</span>
+              </button>
+            </div>
+          ) : (
+            consolidatedBills.map((cb) => {
+              const isMatched = cb.total_amount > 0 && Math.abs(cb.variance_amount) <= 1;
+              return (
+                <div
+                  key={cb.id}
+                  className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm text-slate-900">
+                          {cb.vendor_name}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-xs font-bold text-slate-800">
+                          VAT Bill: {cb.vat_bill_number || `#${cb.id}`}
+                        </span>
+                        <VatStatusBadge status={cb.status} />
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                          {cb.linked_count} Purchase{cb.linked_count === 1 ? '' : 's'} Linked
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 font-mono">
+                        Bill Date: {cb.bill_date_bs ? `${cb.bill_date_bs} BS` : '—'} • File: {cb.original_name}
+                        {cb.notes ? ` • ${cb.notes}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {cb.sample_vat_bill_id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewUrl(api.files.vatBillUrl(cb.sample_vat_bill_id!));
+                            setPreviewFilename(cb.original_name || cb.file_name);
+                            setPreviewTitle(
+                              `Consolidated VAT Bill ${cb.vat_bill_number || `#${cb.id}`} (${cb.vendor_name})`
+                            );
+                            setPreviewOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg text-xs font-semibold cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Preview Bill</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenManageLinks(cb)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>Manage Links</span>
+                      </button>
+                      {isAdmin && cb.status === 'RECEIVED' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyConsolidated(cb)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Verify All</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectConsolidated(cb)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold cursor-pointer"
+                          >
+                            <span>Reject</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Reconciliation Strip */}
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3 font-mono text-xs">
+                    <div>
+                      <span className="text-[10px] text-slate-500 uppercase font-sans block">
+                        Printed VAT Bill Total
+                      </span>
+                      <strong className="text-sm text-slate-900 tabular-nums">
+                        {formatNpr(cb.total_amount)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 uppercase font-sans block">
+                        Printed Taxable / 13% VAT
+                      </span>
+                      <span className="text-slate-700 tabular-nums">
+                        {formatNpr(cb.taxable_amount)} / <strong className="text-teal-700">{formatNpr(cb.vat_amount)}</strong>
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 uppercase font-sans block">
+                        Sum of {cb.linked_count} Linked Purchase(s)
+                      </span>
+                      <strong className="text-sm text-emerald-700 tabular-nums">
+                        {formatNpr(cb.linked_total_amount)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 uppercase font-sans block">
+                        Reconciliation
+                      </span>
+                      {cb.total_amount <= 0 ? (
+                        <span className="text-slate-500 font-sans">Bill total not set</span>
+                      ) : isMatched ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-700 font-bold font-sans">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Matched
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-amber-700 font-bold tabular-nums">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          Diff: {cb.variance_amount > 0 ? '+' : ''}
+                          {formatNpr(cb.variance_amount)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Linked Purchases List */}
+                  <div className="flex flex-wrap gap-2">
+                    {cb.linked_purchases.map((lp) => (
+                      <Link
+                        key={lp.id}
+                        to={`/purchases/${lp.id}`}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/40 transition-colors text-xs"
+                      >
+                        <span className="font-mono font-bold text-slate-900">{lp.purchase_code}</span>
+                        <span className="text-slate-500 font-mono text-[11px]">{lp.purchase_date_bs}</span>
+                        <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                          {formatNpr(lp.total_amount)}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+      /* VAT Pending Aging Table */
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        {selectedPurchaseIds.length > 0 && (
+          <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-emerald-900">
+              {selectedPurchaseIds.length} purchase(s) selected — Total:{' '}
+              <strong className="font-mono tabular-nums">
+                {formatNpr(
+                  purchases
+                    .filter((p) => selectedPurchaseIds.includes(p.id))
+                    .reduce((acc, p) => acc + Number(p.total_amount || 0), 0)
+                )}
+              </strong>
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedPurchaseIds([])}
+                className="px-2.5 py-1 bg-white border border-slate-300 text-slate-700 rounded-md font-semibold cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenConsolidatedCreate(selectedPurchaseIds)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md font-bold cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Link Selected to 1 Consolidated VAT Bill</span>
+              </button>
+            </div>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider border-b border-slate-200">
               <tr>
+                <th className="px-3 py-3 w-10 text-center">Sel</th>
                 <th className="px-3.5 py-3 whitespace-nowrap">Aging Severity</th>
                 <th className="px-3.5 py-3 whitespace-nowrap">Purchase Code</th>
                 <th className="px-3.5 py-3 min-w-[180px]">Vendor Name & Contact</th>
@@ -325,15 +710,15 @@ export function VatPendingPage() {
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={12} className="px-4 py-12 text-center text-slate-400">
                     <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-600 mb-2" />
                     <span>Loading VAT pending bills...</span>
                   </td>
                 </tr>
               ) : filteredPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-slate-400">
-                    No pending VAT bills match your criteria. All bills are up to date!
+                  <td colSpan={12} className="px-4 py-12 text-center text-slate-400">
+                    No pending or rejected VAT bills match your criteria. All bills are up to date!
                   </td>
                 </tr>
               ) : (
@@ -345,9 +730,30 @@ export function VatPendingPage() {
                       : days >= 8
                       ? 'bg-amber-100 text-amber-800 border-amber-300'
                       : 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                  const isSelected = selectedPurchaseIds.includes(pur.id);
 
                   return (
-                    <tr key={pur.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr
+                      key={pur.id}
+                      className={`transition-colors ${
+                        isSelected ? 'bg-emerald-50/70' : 'hover:bg-slate-50/80'
+                      }`}
+                    >
+                      {/* Row Select Checkbox */}
+                      <td className="px-3 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectPurchase(pur.id)}
+                          aria-label={`Select ${pur.purchase_code}`}
+                          className={`w-4 h-4 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-white border-slate-300 hover:border-emerald-500'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3" />}
+                        </button>
+                      </td>
                       {/* Days Pending Badge */}
                       <td className="px-3.5 py-3 whitespace-nowrap">
                         <span
@@ -456,6 +862,34 @@ export function VatPendingPage() {
           </table>
         </div>
       </div>
+      )}
+
+      {/* Consolidated VAT Bill Modal */}
+      <ConsolidatedVatBillModal
+        open={consolidatedModalOpen}
+        onClose={() => {
+          setConsolidatedModalOpen(false);
+          setEditingConsolidatedBill(null);
+        }}
+        onSaved={() => {
+          setSelectedPurchaseIds([]);
+          handleRefreshAll();
+          setActiveTab('CONSOLIDATED');
+        }}
+        vendors={vendors}
+        initialVendorId={consolidatedInitialVendorId}
+        initialPurchaseIds={consolidatedInitialIds}
+        existingBill={editingConsolidatedBill}
+      />
+
+      {/* File Preview Modal */}
+      <FilePreviewModal
+        isOpen={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        fileUrl={previewUrl}
+        fileName={previewFilename}
+        title={previewTitle}
+      />
 
       {/* Quick Upload VAT Bill Modal */}
       {uploadModalOpen && uploadPurchase && (
