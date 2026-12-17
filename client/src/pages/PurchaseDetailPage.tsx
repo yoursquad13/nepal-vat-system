@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Layers,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import {
   api,
@@ -47,6 +48,8 @@ import { BsAdDatePicker, BsAdDateValue } from '../components/BsAdDatePicker';
 import { ApprovePurchaseModal } from '../components/ApprovePurchaseModal';
 import { ConsolidatedVatBillModal } from '../components/ConsolidatedVatBillModal';
 import { ViewConsolidatedBillsModal, PriceDifferenceBadge } from '../components/ViewConsolidatedBillsModal';
+import { RecordPaymentModal } from '../components/RecordPaymentModal';
+import { SettleRemainingModal } from '../components/SettleRemainingModal';
 
 export function PurchaseDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -92,9 +95,11 @@ export function PurchaseDetailPage() {
   const [billUploadNumber, setBillUploadNumber] = useState<string>('');
   const [uploadingBill, setUploadingBill] = useState<boolean>(false);
 
-  // Admin Review Modal (Approve / Reject)
+  // Admin Review & Payment Modals
   const [adminActionModalOpen, setAdminActionModalOpen] = useState<boolean>(false);
   const [adminActionType, setAdminActionType] = useState<'APPROVE' | 'REJECT' | null>(null);
+  const [recordPaymentModalOpen, setRecordPaymentModalOpen] = useState<boolean>(false);
+  const [settleRemainingModalOpen, setSettleRemainingModalOpen] = useState<boolean>(false);
 
   // VAT Bill Verify / Reject Modal
   const [vatVerifyModalOpen, setVatVerifyModalOpen] = useState<boolean>(false);
@@ -406,6 +411,16 @@ export function PurchaseDetailPage() {
             <p className="text-xl font-bold text-amber-700 tabular-nums mt-0.5">
               {formatNpr(outstanding)}
             </p>
+            {isAdmin && outstanding > 0 && purchase.review_status === 'APPROVED' && (
+              <button
+                type="button"
+                onClick={() => setSettleRemainingModalOpen(true)}
+                className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-sans font-bold cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3 text-amber-600" />
+                <span>Clear Remaining</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -589,12 +604,23 @@ export function PurchaseDetailPage() {
                 <h3 className="font-bold text-slate-900 text-sm">Payment History & Settlements</h3>
               </div>
               {isAdmin && outstanding > 0 && purchase.review_status === 'APPROVED' && (
-                <Link
-                  to={`/payments?vendorId=${purchase.vendor_id}`}
-                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-                >
-                  Record Payment
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSettleRemainingModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Clear Balance ({formatNpr(outstanding)})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecordPaymentModalOpen(true)}
+                    className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                  >
+                    Record Payment
+                  </button>
+                </div>
               )}
             </div>
 
@@ -623,7 +649,15 @@ export function PurchaseDetailPage() {
                             <div className="font-bold text-slate-900">{p.payment_date_bs} BS</div>
                             <div className="text-[10px] text-slate-400">{p.payment_date_ad} AD</div>
                           </td>
-                          <td className="px-3 py-3 font-semibold text-slate-800">{p.payment_method}</td>
+                          <td className="px-3 py-3 font-semibold text-slate-800">
+                            {p.payment_method === 'SETTLEMENT_WAIVER' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                                Settlement Waiver
+                              </span>
+                            ) : (
+                              p.payment_method
+                            )}
+                          </td>
                           <td className="px-3 py-3 font-mono text-slate-600">{p.transaction_ref || '—'}</td>
                           <td className="px-3 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">
                             {formatNpr(p.amount)}
@@ -1122,6 +1156,22 @@ export function PurchaseDetailPage() {
         purchase={purchase}
         onClose={() => setAdminActionModalOpen(false)}
         onSuccess={fetchPurchaseDetails}
+      />
+
+      {/* Record Payment Modal */}
+      <RecordPaymentModal
+        isOpen={recordPaymentModalOpen}
+        onClose={() => setRecordPaymentModalOpen(false)}
+        onSuccess={fetchPurchaseDetails}
+        purchase={purchase}
+      />
+
+      {/* Settle / Clear Remaining Balance Modal */}
+      <SettleRemainingModal
+        isOpen={settleRemainingModalOpen}
+        onClose={() => setSettleRemainingModalOpen(false)}
+        onSuccess={fetchPurchaseDetails}
+        purchase={purchase}
       />
 
       {/* VAT Bill Verify / Reject Modal */}

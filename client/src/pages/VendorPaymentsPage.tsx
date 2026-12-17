@@ -11,6 +11,7 @@ import {
   Calendar,
   ExternalLink,
   CheckCircle2,
+  Sparkles,
 } from 'lucide-react';
 import {
   api,
@@ -25,6 +26,7 @@ import {
 } from '../components/StatusBadges';
 import { BsAdDatePicker, BsAdDateValue } from '../components/BsAdDatePicker';
 import { RecordPaymentModal } from '../components/RecordPaymentModal';
+import { SettleRemainingModal } from '../components/SettleRemainingModal';
 
 export function VendorPaymentsPage() {
   const { error: toastError } = useToast();
@@ -45,8 +47,9 @@ export function VendorPaymentsPage() {
   // Drilldown Selected Vendor (null = all unpaid purchases)
   const [selectedVendorId, setSelectedVendorId] = useState<number | null>(null);
 
-  // Payment Recording Modal
+  // Payment Recording & Settlement Modals
   const [payingPurchase, setPayingPurchase] = useState<UnpaidPurchaseItem | null>(null);
+  const [settlingPurchase, setSettlingPurchase] = useState<UnpaidPurchaseItem | null>(null);
 
   // Fetch Vendor Payments Summary
   const fetchSummary = useCallback(async () => {
@@ -579,17 +582,28 @@ export function VendorPaymentsPage() {
                         <PaymentStatusBadge status={p.payment_status} size="sm" />
                       </td>
 
-                      {/* Inline Record Payment Button */}
+                      {/* Inline Record Payment & Clear Remaining Buttons */}
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         {isApproved ? (
-                          <button
-                            type="button"
-                            onClick={() => setPayingPurchase(p)}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" />
-                            <span>Pay</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSettlingPurchase(p)}
+                              className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
+                              title={`Clear remaining ${formatNPR(p.remaining_balance)} as settlement waiver`}
+                            >
+                              <Sparkles className="w-3 h-3 text-amber-600" />
+                              <span>Clear</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPayingPurchase(p)}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              <span>Pay</span>
+                            </button>
+                          </div>
                         ) : (
                           <span
                             className="text-[11px] text-slate-400 italic"
@@ -616,6 +630,16 @@ export function VendorPaymentsPage() {
           fetchSummary();
         }}
         purchase={payingPurchase}
+      />
+
+      {/* Settle / Clear Remaining Balance Modal */}
+      <SettleRemainingModal
+        isOpen={Boolean(settlingPurchase)}
+        onClose={() => setSettlingPurchase(null)}
+        onSuccess={() => {
+          fetchSummary();
+        }}
+        purchase={settlingPurchase}
       />
     </div>
   );

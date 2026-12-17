@@ -1213,6 +1213,15 @@ export const api = {
         body: isFormData ? body : JSON.stringify(body),
       });
     },
+    settleRemaining: (purchaseId: number, data?: { remarks?: string; reason?: string }) =>
+      apiFetch<{
+        message: string;
+        payment: Payment;
+        purchase: Purchase;
+      }>(`/api/payments/purchases/${purchaseId}/settle-remaining`, {
+        method: 'POST',
+        body: JSON.stringify(data || {}),
+      }),
     voidPayment: (paymentId: number, data: { void_reason?: string; voidReason?: string; reason?: string }) =>
       apiFetch<{ message?: string; payment: Payment; purchase: Purchase }>(`/api/payments/${paymentId}/void`, {
         method: 'POST',

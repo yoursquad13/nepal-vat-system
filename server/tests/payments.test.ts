@@ -446,3 +446,84 @@ test('GET /api/payments/vendor-summary: Admin views KPI totals, vendor table row
   assert.ok(vendorFiltered.body.vendors.every((v: any) => Number(v.vendor_id) === testVendorId));
   assert.ok(vendorFiltered.body.unpaid_purchases.every((p: any) => Number(p.vendor_id) === testVendorId));
 });
+
+test('Admin settles remaining partial balance manually as SETTLEMENT_WAIVER and can void it', async () => {
+  // Create & approve a purchase totaling 46233.97
+  const purRes = await request(app)
+    .post('/api/purchases')
+    .set('Cookie', staffCookie)
+    .send({
+      vendor_id: testVendorId,
+      product_summary: 'Harpic & Cleaning Lot',
+      purchase_date_ad: '2026-12-13',
+      purchase_date_bs: '2083-08-27',
+      fiscal_year: '2083/84',
+      tax_type: 'VAT_13',
+      vat_calc_mode: 'INCLUSIVE',
+      entered_amount: 46233.97,
+    });
+  assert.strictEqual(purRes.status, 201);
+  const pid = Number(purRes.body.purchase.id);
+
+  // Cannot settle unapproved purchase -> 409
+  const unapprovedSettle = await request(app)
+    .post(`/api/payments/purchases/${pid}/settle-remaining`)
+    .set('Cookie', adminCookie)
+    .send({ remarks: 'Should fail before approve' });
+  assert.strictEqual(unapprovedSettle.status, 409);
+
+  // Approve
+  const appRes = await request(app)
+    .post(`/api/purchases/${pid}/approve`)
+    .set('Cookie', adminCookie)
+    .send({ admin_remarks: 'Approved' });
+  assert.strictEqual(appRes.status, 200);
+
+  // Record partial payment of 46200.00 -> leaving 33.97 remaining
+  const partialRes = await request(app)
+    .post(`/api/payments/purchases/${pid}`)
+    .set('Cookie', adminCookie)
+    .send({
+      amount: 46200.0,
+      payment_date_ad: '2026-12-16',
+      payment_date_bs: '2083-09-01',
+      payment_method: 'BANK_TRANSFER',
+      transaction_ref: 'HN3CFBUD71U',
+    });
+  assert.strictEqual(partialRes.status, 201);
+  assert.strictEqual(partialRes.body.purchase.payment_status, 'PARTIALLY PAID');
+
+  // Staff forbidden -> 403
+  const staffSettle = await request(app)
+    .post(`/api/payments/purchases/${pid}/settle-remaining`)
+    .set('Cookie', staffCookie)
+    .send({ remarks: 'Staff attempt' });
+  assert.strictEqual(staffSettle.status, 403);
+
+  // Admin clears remaining 33.97
+  const settleRes = await request(app)
+    .post(`/api/payments/purchases/${pid}/settle-remaining`)
+    .set('Cookie', adminCookie)
+    .send({ remarks: 'Round-off waived with supplier' });
+  assert.strictEqual(settleRes.status, 201);
+  assert.strictEqual(Number(settleRes.body.payment.amount), 33.97);
+  assert.strictEqual(settleRes.body.payment.payment_method, 'SETTLEMENT_WAIVER');
+  assert.strictEqual(settleRes.body.purchase.payment_status, 'PAID');
+  assert.strictEqual(Number(settleRes.body.purchase.paid_amount), 46233.97);
+
+  // Settling again when already PAID -> 400
+  const repeatSettle = await request(app)
+    .post(`/api/payments/purchases/${pid}/settle-remaining`)
+    .set('Cookie', adminCookie)
+    .send({});
+  assert.strictEqual(repeatSettle.status, 400);
+
+  // Voiding the settlement waiver restores PARTIALLY PAID (46200.00 paid)
+  const voidRes = await request(app)
+    .post(`/api/payments/${settleRes.body.payment.id}/void`)
+    .set('Cookie', adminCookie)
+    .send({ voidReason: 'Supplier still wants 33.97' });
+  assert.strictEqual(voidRes.status, 200);
+  assert.strictEqual(voidRes.body.purchase.payment_status, 'PARTIALLY PAID');
+  assert.strictEqual(Number(voidRes.body.purchase.paid_amount), 46200);
+});

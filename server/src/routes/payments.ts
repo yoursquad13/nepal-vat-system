@@ -318,6 +318,124 @@ export async function recordPaymentHandler(
 }
 
 /**
+ * Manually settle / waive the remaining balance on a partially paid or approved purchase
+ * without recording an outgoing cash/bank transfer. Reversible via Void Payment.
+ */
+export async function settleRemainingHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const purchaseId = Number(req.params.id);
+    if (Number.isNaN(purchaseId) || purchaseId <= 0) {
+      throw ApiError.badRequest('Invalid purchase ID');
+    }
+
+    const customReason =
+      typeof req.body?.remarks === 'string' && req.body.remarks.trim()
+        ? req.body.remarks.trim()
+        : typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : 'Manual settlement / remaining balance waived';
+
+    const result = await withTransaction(async (client) => {
+      const purRes = await client.query(
+        'SELECT * FROM purchases WHERE id = $1 AND is_deleted = FALSE FOR UPDATE',
+        [purchaseId]
+      );
+      if (purRes.rows.length === 0) {
+        throw ApiError.notFound('Purchase record not found');
+      }
+      const purchase = purRes.rows[0];
+
+      if (purchase.review_status !== 'APPROVED') {
+        throw ApiError.conflict('Cannot settle remaining balance for a purchase that is not APPROVED');
+      }
+
+      const totalPaisa = toPaisa(purchase.total_amount);
+      const paidRes = await client.query(
+        'SELECT COALESCE(SUM(amount), 0) AS total_paid FROM payments WHERE purchase_id = $1 AND is_voided = FALSE',
+        [purchaseId]
+      );
+      const currentPaidPaisa = toPaisa(paidRes.rows[0].total_paid);
+      const remainingPaisa = totalPaisa - currentPaidPaisa;
+
+      if (remainingPaisa <= 0) {
+        throw ApiError.badRequest('Purchase is already fully paid');
+      }
+
+      const waiveDecimal = fromPaisa(remainingPaisa);
+      const nowNpt = getNowNpt();
+
+      const payInsertRes = await client.query(
+        `INSERT INTO payments (
+          purchase_id, vendor_id, amount, payment_date_ad, payment_date_bs,
+          paid_at, transaction_ref, company_bank_account, payment_method,
+          remarks, recorded_by, is_voided, created_at
+        ) VALUES (
+          $1, $2, $3, $4, $5,
+          NOW(), 'SETTLE-WAIVER', 'Round-Off / Settlement Waiver', 'SETTLEMENT_WAIVER',
+          $6, $7, FALSE, NOW()
+        ) RETURNING *`,
+        [
+          purchase.id,
+          purchase.vendor_id,
+          waiveDecimal,
+          nowNpt.dateAd,
+          nowNpt.dateBs,
+          customReason,
+          req.user!.id,
+        ]
+      );
+      const newPayment = payInsertRes.rows[0];
+
+      const newPaidDecimal = fromPaisa(totalPaisa);
+      const updatePurRes = await client.query(
+        `UPDATE purchases
+         SET paid_amount = $1,
+             payment_status = 'PAID',
+             paid_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [newPaidDecimal, purchase.id]
+      );
+      const updatedPurchase = updatePurRes.rows[0];
+
+      await logActivity(client, {
+        entityType: 'PAYMENT',
+        entityId: Number(newPayment.id),
+        action: 'SETTLE_REMAINING',
+        summary: `Manually settled remaining Rs. ${waiveDecimal} (${customReason}) for purchase ${purchase.purchase_code}`,
+        newValues: {
+          payment_id: Number(newPayment.id),
+          purchase_id: Number(purchase.id),
+          vendor_id: Number(purchase.vendor_id),
+          waived_amount: Number(waiveDecimal),
+          payment_method: 'SETTLEMENT_WAIVER',
+          payment_status: 'PAID',
+          paid_amount: Number(newPaidDecimal),
+          remarks: customReason,
+        },
+        performedBy: req.user!.id,
+        performedByName: req.user!.fullName,
+      });
+
+      return {
+        message: `Remaining balance of Rs. ${waiveDecimal} cleared and purchase marked PAID.`,
+        payment: formatPayment(newPayment, []),
+        purchase: formatPurchase(updatedPurchase),
+      };
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * Void a payment (Admin only)
  * Reverts paid_amount and payment_status on the associated purchase.
  */
@@ -703,6 +821,13 @@ paymentsRouter.get('/vendor-summary', requireAdmin, getVendorSummaryHandler);
 
 // POST /api/payments/:id/void
 paymentsRouter.post('/:id/void', requireAdmin, voidPaymentHandler);
+
+// POST /api/payments/purchases/:id/settle-remaining
+paymentsRouter.post(
+  '/purchases/:id/settle-remaining',
+  requireAdmin,
+  settleRemainingHandler
+);
 
 // POST /api/payments/purchases/:id (alias if called on paymentsRouter)
 paymentsRouter.post(

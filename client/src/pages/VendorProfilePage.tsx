@@ -18,6 +18,7 @@ import {
   X,
   Trash2,
   Layers,
+  Sparkles,
 } from 'lucide-react';
 import { api, Vendor, Purchase, Payment } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +31,7 @@ import {
 import { FilePreviewModal } from '../components/FilePreviewModal';
 import { ConsolidatedVatBillModal } from '../components/ConsolidatedVatBillModal';
 import { ViewConsolidatedBillsModal, PriceDifferenceBadge } from '../components/ViewConsolidatedBillsModal';
+import { SettleRemainingModal } from '../components/SettleRemainingModal';
 
 export function VendorProfilePage() {
   const { id } = useParams<{ id: string }>();
@@ -87,9 +89,10 @@ export function VendorProfilePage() {
   const [previewFilename, setPreviewFilename] = useState<string>('');
   const [previewTitle, setPreviewTitle] = useState<string>('');
 
-  // Consolidated Modals
+  // Consolidated & Settlement Modals
   const [viewConsolidatedPurchaseId, setViewConsolidatedPurchaseId] = useState<number | null>(null);
   const [consolidatedModalOpen, setConsolidatedModalOpen] = useState<boolean>(false);
+  const [settlingPurchase, setSettlingPurchase] = useState<Purchase | null>(null);
 
   const fetchVendorDetails = useCallback(async () => {
     if (!vendorId || Number.isNaN(vendorId)) {
@@ -574,6 +577,19 @@ export function VendorProfilePage() {
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {isAdmin &&
+                            p.review_status === 'APPROVED' &&
+                            p.total_amount - p.paid_amount > 0.009 && (
+                              <button
+                                type="button"
+                                onClick={() => setSettlingPurchase(p)}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-md font-semibold text-[11px] transition-colors cursor-pointer"
+                                title={`Clear remaining ${formatNPR(p.total_amount - p.paid_amount)} without further payment`}
+                              >
+                                <Sparkles className="w-3 h-3 text-amber-600" />
+                                <span>Clear Balance</span>
+                              </button>
+                            )}
                           {(p.consolidated_count || 0) > 0 && (
                             <button
                               type="button"
@@ -662,7 +678,13 @@ export function VendorProfilePage() {
                         {formatNPR(pay.amount)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap font-medium text-slate-700">
-                        {pay.payment_method}
+                        {pay.payment_method === 'SETTLEMENT_WAIVER' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                            Settlement Waiver
+                          </span>
+                        ) : (
+                          pay.payment_method
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-slate-600 font-mono text-[11px]">
                         {pay.company_bank_account || '—'}
@@ -1017,6 +1039,23 @@ export function VendorProfilePage() {
           initialVendorId={vendor.id}
         />
       )}
+
+      {/* Settle / Clear Remaining Balance Modal */}
+      <SettleRemainingModal
+        isOpen={Boolean(settlingPurchase)}
+        onClose={() => setSettlingPurchase(null)}
+        onSuccess={() => {
+          fetchVendorDetails();
+        }}
+        purchase={
+          settlingPurchase
+            ? {
+                ...settlingPurchase,
+                vendor_name: vendor?.company_name,
+              }
+            : null
+        }
+      />
 
       {/* Payment Slip Document Preview Modal */}
       <FilePreviewModal

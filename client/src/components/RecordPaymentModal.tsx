@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, CreditCard, AlertCircle, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { X, CreditCard, AlertCircle, CheckCircle2, AlertTriangle, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { formatNPR } from '../utils/money';
@@ -38,6 +38,7 @@ export function RecordPaymentModal({
     createInitialPaymentFormState(0)
   );
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [settlingRemaining, setSettlingRemaining] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -60,6 +61,30 @@ export function RecordPaymentModal({
       : Math.max(0, purchase.total_amount - purchase.paid_amount);
 
   const isVatBillPending = purchase.vat_bill_status === 'VAT BILL PENDING';
+
+  const handleSettleRemaining = async () => {
+    setErrorMsg(null);
+    setSettlingRemaining(true);
+    try {
+      const res = await api.payments.settleRemaining(purchase.id, {
+        remarks:
+          formState.remarks.trim() ||
+          'Round-off / remaining balance cleared without further payment',
+      });
+      toastSuccess(
+        res.message || `Remaining ${formatNPR(remainingBalance)} cleared and marked PAID.`,
+        'Balance Settled'
+      );
+      onSuccess();
+      onClose();
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to clear remaining balance.';
+      setErrorMsg(msg);
+      toastError(msg, 'Settlement Failed');
+    } finally {
+      setSettlingRemaining(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +167,20 @@ export function RecordPaymentModal({
               {formatNPR(remainingBalance)}
             </span>
           </div>
+          {purchase.paid_amount > 0 && remainingBalance > 0 && (
+            <button
+              type="button"
+              disabled={isSubmitting || settlingRemaining}
+              onClick={handleSettleRemaining}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+              title="Waive this remaining balance and mark purchase as PAID without additional cash/bank payment"
+            >
+              <Sparkles className="w-3 h-3 text-amber-700" />
+              <span>
+                {settlingRemaining ? 'Clearing...' : `Clear ${formatNPR(remainingBalance)} (No Payment Needed)`}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* VAT Bill Informational Note (Never blocks payment) */}
