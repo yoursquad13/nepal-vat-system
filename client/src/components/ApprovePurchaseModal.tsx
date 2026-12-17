@@ -295,6 +295,8 @@ export function ApprovePurchaseModal({
                     value={paymentState}
                     onChange={setPaymentState}
                     remainingBalance={remainingBalance}
+                    totalPurchaseAmount={purchase.total_amount}
+                    alreadyPaidAmount={purchase.paid_amount}
                     disabled={isSubmitting}
                   />
                 </div>

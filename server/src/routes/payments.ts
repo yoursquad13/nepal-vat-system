@@ -5,8 +5,9 @@ import { ApiError } from '../utils/errors.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { toPaisa, fromPaisa } from '../utils/money.js';
 import { adToBs, bsToAd, getNowNpt } from '../utils/nepaliDate.js';
-import { uploadPaymentSlip } from '../utils/upload.js';
+import { uploadPaymentSlip, uploadVatBillMemory } from '../utils/upload.js';
 import { logActivity } from '../utils/audit.js';
+import { extractPaymentReceiptFromImage } from '../services/billExtractor.js';
 
 export const paymentsRouter = Router();
 
@@ -663,6 +664,40 @@ export async function getVendorSummaryHandler(
 }
 
 // Routes mounted directly on paymentsRouter:
+// POST /api/payments/extract-receipt — AI OCR extraction for bank transfer slips & receipts
+paymentsRouter.post(
+  '/extract-receipt',
+  (req, res, next) => {
+    uploadVatBillMemory.fields([
+      { name: 'slipFile', maxCount: 1 },
+      { name: 'slip', maxCount: 1 },
+      { name: 'file', maxCount: 1 },
+    ])(req, res, (err) => {
+      if (err) return next(err);
+      const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+      req.file = files?.file?.[0] || files?.slipFile?.[0] || files?.slip?.[0];
+      next();
+    });
+  },
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.file) {
+        throw ApiError.badRequest(
+          'Please attach a payment receipt or bank slip (JPG, PNG, WEBP, PDF) to scan.'
+        );
+      }
+      const result = await extractPaymentReceiptFromImage({
+        buffer: req.file.buffer,
+        mimeType: req.file.mimetype,
+        originalName: req.file.originalname,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // GET /api/payments/vendor-summary
 paymentsRouter.get('/vendor-summary', requireAdmin, getVendorSummaryHandler);
 

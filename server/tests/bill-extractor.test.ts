@@ -23,8 +23,10 @@ import {
   normalizeNepaliDigits,
   normalizeDateToken,
   normalizeExtractedBill,
+  normalizeExtractedPaymentReceipt,
   matchVendorFromDb,
   setBillExtractorOverride,
+  setPaymentExtractorOverride,
 } from '../src/services/billExtractor.js';
 
 const testPool = new pg.Pool({ connectionString: testDbUrl });
@@ -500,4 +502,79 @@ test('POST and PATCH /api/purchases support exact printed totals alongside line 
       exact_total_amount: 1500,
     });
   assert.equal(tamperRes.status, 400);
+});
+
+test('normalizeExtractedPaymentReceipt parses Global IME Bank transfer slip and excludes bank charge from principal', () => {
+  assert.equal(normalizeDateToken('16-Dec-2026, 11:01 PM'), '2026-12-16');
+
+  const { extracted, warnings } = normalizeExtractedPaymentReceipt({
+    transaction_id: 'HN3CFBUD71U',
+    payment_date_ad: '16-Dec-2026, 11:01 PM',
+    payment_method: 'BANK_TRANSFER',
+    company_bank_account: 'Global IME Bank (##6720)',
+    beneficiary_name: 'Ramesh Barma Trading and suppliers',
+    beneficiary_bank: 'Garima Bikas Bank Limited',
+    beneficiary_account: '##0001',
+    transaction_amount: 46200,
+    bank_charge: 8,
+    total_debited: 46208,
+    status: 'Success',
+    remarks: 'garbage harpic',
+  });
+
+  assert.equal(warnings.length, 0);
+  assert.equal(extracted.transaction_id, 'HN3CFBUD71U');
+  assert.equal(extracted.payment_date_ad, '2026-12-16');
+  assert.equal(extracted.payment_date_bs, '2083-09-01');
+  assert.equal(extracted.payment_method, 'BANK_TRANSFER');
+  assert.equal(extracted.company_bank_account, 'Global IME Bank (##6720)');
+  assert.equal(extracted.transaction_amount, 46200);
+  assert.equal(extracted.bank_charge, 8);
+  assert.equal(extracted.total_debited, 46208);
+  assert.equal(extracted.remarks, 'garbage harpic');
+});
+
+test('POST /api/payments/extract-receipt enforces auth, file validation, and returns extracted payment JSON', async () => {
+  const unauthRes = await request(app).post('/api/payments/extract-receipt');
+  assert.equal(unauthRes.status, 401);
+
+  const missingFileRes = await request(app)
+    .post('/api/payments/extract-receipt')
+    .set('Cookie', staffCookie);
+  assert.equal(missingFileRes.status, 400);
+
+  setPaymentExtractorOverride(async ({ mimeType }) => {
+    assert.equal(mimeType, 'image/png');
+    return {
+      extracted: normalizeExtractedPaymentReceipt({
+        transaction_id: 'HN3CFBUD71U',
+        payment_date_ad: '2026-12-16',
+        payment_method: 'BANK_TRANSFER',
+        company_bank_account: 'Global IME Bank (##6720)',
+        transaction_amount: 46200,
+        bank_charge: 8,
+        total_debited: 46208,
+        remarks: 'garbage harpic',
+      }).extracted,
+      warnings: [],
+      model: 'gemini-3-flash-preview',
+    };
+  });
+
+  try {
+    const okRes = await request(app)
+      .post('/api/payments/extract-receipt')
+      .set('Cookie', staffCookie)
+      .attach('file', Buffer.from([0x89, 0x50, 0x4e, 0x47]), {
+        filename: 'receipt.png',
+        contentType: 'image/png',
+      });
+
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.body.extracted.transaction_id, 'HN3CFBUD71U');
+    assert.equal(okRes.body.extracted.transaction_amount, 46200);
+    assert.equal(okRes.body.extracted.payment_date_bs, '2083-09-01');
+  } finally {
+    setPaymentExtractorOverride(null);
+  }
 });

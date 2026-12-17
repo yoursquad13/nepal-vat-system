@@ -68,6 +68,30 @@ export interface BillExtractionResult {
   model: string;
 }
 
+export type ExtractedPaymentMethod = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH' | 'ESEWA_KHALTI';
+
+export interface ExtractedPaymentReceiptData {
+  transaction_id: string | null;
+  payment_date_ad: string | null;
+  payment_date_bs: string | null;
+  payment_method: ExtractedPaymentMethod;
+  company_bank_account: string | null;
+  beneficiary_name: string | null;
+  beneficiary_bank: string | null;
+  beneficiary_account: string | null;
+  transaction_amount: number | null;
+  bank_charge: number | null;
+  total_debited: number | null;
+  status: string | null;
+  remarks: string | null;
+}
+
+export interface PaymentReceiptExtractionResult {
+  extracted: ExtractedPaymentReceiptData;
+  warnings: string[];
+  model: string;
+}
+
 const NEPALI_DIGIT_MAP: Record<string, string> = {
   '०': '0',
   '१': '1',
@@ -89,17 +113,45 @@ export function normalizeNepaliDigits(input: string | null | undefined): string 
   return String(input).replace(/[०-९]/g, (ch) => NEPALI_DIGIT_MAP[ch] ?? ch);
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01',
+  feb: '02',
+  mar: '03',
+  apr: '04',
+  may: '05',
+  jun: '06',
+  jul: '07',
+  aug: '08',
+  sep: '09',
+  oct: '10',
+  nov: '11',
+  dec: '12',
+};
+
 /**
- * Normalizes a printed BS or AD date string (supporting YYYY/M/D, YYYY.MM.DD, YYYY-MM-DD, and Devanagari digits)
+ * Normalizes a printed BS or AD date string (supporting YYYY/M/D, YYYY.MM.DD, YYYY-MM-DD, DD-MMM-YYYY, and Devanagari digits)
  * to strict YYYY-MM-DD format. Returns null if not parseable.
  */
 export function normalizeDateToken(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const ascii = normalizeNepaliDigits(raw).trim();
   const match = ascii.match(/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
-  if (!match) return null;
-  const [, y, m, d] = match;
-  return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  if (match) {
+    const [, y, m, d] = match;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const dmyText = ascii.match(/(\d{1,2})[\s\-\/,]+([A-Za-z]{3,9})[\s\-\/,]+(\d{4})/);
+  if (dmyText) {
+    const [, d, monRaw, y] = dmyText;
+    const mon = MONTH_MAP[monRaw.slice(0, 3).toLowerCase()];
+    if (mon) return `${y}-${mon}-${d.padStart(2, '0')}`;
+  }
+  const dmyNumeric = ascii.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+  if (dmyNumeric) {
+    const [, d, m, y] = dmyNumeric;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return null;
 }
 
 function normalizeTaxId(raw: string | null | undefined): string | null {
@@ -553,7 +605,12 @@ export type BillExtractorImplementation = (
   input: ExtractBillInput
 ) => Promise<BillExtractionResult>;
 
+export type PaymentExtractorImplementation = (
+  input: ExtractBillInput
+) => Promise<PaymentReceiptExtractionResult>;
+
 let testExtractorOverride: BillExtractorImplementation | null = null;
+let testPaymentExtractorOverride: PaymentExtractorImplementation | null = null;
 
 /**
  * Allows test suites to inject a deterministic mock bill extractor in NODE_ENV=test.
@@ -565,16 +622,19 @@ export function setBillExtractorOverride(fn: BillExtractorImplementation | null)
   testExtractorOverride = fn;
 }
 
-/**
- * Calls the Gemini API to read an uploaded VAT/Non-VAT bill image or PDF and returns normalized fields + matched vendor.
- */
-export async function extractPurchaseFromBill(
-  input: ExtractBillInput
-): Promise<BillExtractionResult> {
-  if (testExtractorOverride) {
-    return testExtractorOverride(input);
+export function setPaymentExtractorOverride(fn: PaymentExtractorImplementation | null): void {
+  if (env.NODE_ENV !== 'test') {
+    throw new Error('Payment extractor override is only permitted in test environment');
   }
+  testPaymentExtractorOverride = fn;
+}
 
+async function callGeminiVisionJson(params: {
+  buffer: Buffer;
+  mimeType: string;
+  prompt: string;
+  schema: Record<string, any>;
+}): Promise<{ parsedRaw: any; model: string }> {
   const apiKey = (env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     throw ApiError.badRequest(
@@ -592,7 +652,7 @@ export async function extractPurchaseFromBill(
       'gemini-flash-lite-latest',
     ])
   );
-  const base64Data = input.buffer.toString('base64');
+  const base64Data = params.buffer.toString('base64');
 
   const requestBody = JSON.stringify({
     contents: [
@@ -601,17 +661,17 @@ export async function extractPurchaseFromBill(
         parts: [
           {
             inlineData: {
-              mimeType: input.mimeType,
+              mimeType: params.mimeType,
               data: base64Data,
             },
           },
-          { text: GEMINI_BILL_PROMPT },
+          { text: params.prompt },
         ],
       },
     ],
     generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: GEMINI_RESPONSE_SCHEMA,
+      responseSchema: params.schema,
       temperature: 0.1,
     },
   });
@@ -635,7 +695,7 @@ export async function extractPurchaseFromBill(
       });
     } catch (err: any) {
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-        lastError = new ApiError(504, `Gemini AI (${model}) timed out while reading the bill. Please try again.`);
+        lastError = new ApiError(504, `Gemini AI (${model}) timed out while reading the image. Please try again.`);
         continue;
       }
       lastError = new ApiError(
@@ -665,7 +725,7 @@ export async function extractPurchaseFromBill(
         );
         continue;
       }
-      throw new ApiError(502, `Gemini AI could not process this bill: ${apiErrMsg}`);
+      throw new ApiError(502, `Gemini AI could not process this image: ${apiErrMsg}`);
     }
 
     usedModel = model;
@@ -677,7 +737,7 @@ export async function extractPurchaseFromBill(
   if (!payload) {
     throw (
       lastError ||
-      new ApiError(502, 'All Gemini AI models failed to process this bill. Please try again shortly.')
+      new ApiError(502, 'All Gemini AI models failed to process this document. Please try again shortly.')
     );
   }
 
@@ -687,7 +747,7 @@ export async function extractPurchaseFromBill(
     .trim();
 
   if (!rawText) {
-    throw new ApiError(502, 'Gemini AI returned an empty response for this bill image.');
+    throw new ApiError(502, 'Gemini AI returned an empty response for this document.');
   }
 
   let parsedRaw: any;
@@ -701,6 +761,26 @@ export async function extractPurchaseFromBill(
     parsedRaw = JSON.parse(fenced[0]);
   }
 
+  return { parsedRaw, model: usedModel };
+}
+
+/**
+ * Calls the Gemini API to read an uploaded VAT/Non-VAT bill image or PDF and returns normalized fields + matched vendor.
+ */
+export async function extractPurchaseFromBill(
+  input: ExtractBillInput
+): Promise<BillExtractionResult> {
+  if (testExtractorOverride) {
+    return testExtractorOverride(input);
+  }
+
+  const { parsedRaw, model } = await callGeminiVisionJson({
+    buffer: input.buffer,
+    mimeType: input.mimeType,
+    prompt: GEMINI_BILL_PROMPT,
+    schema: GEMINI_RESPONSE_SCHEMA,
+  });
+
   const { extracted, warnings } = normalizeExtractedBill(parsedRaw);
   const matchedVendor = await matchVendorFromDb(extracted.vendor);
 
@@ -708,6 +788,138 @@ export async function extractPurchaseFromBill(
     extracted,
     matched_vendor: matchedVendor,
     warnings,
-    model: usedModel,
+    model,
   };
+}
+
+const GEMINI_PAYMENT_RECEIPT_PROMPT = `You are a Nepal banking & vendor payment receipt OCR assistant.
+Extract structured payment details from the uploaded Nepal bank transfer slip, ConnectIPS/RTGS/IPS confirmation, cheque deposit slip, or eSewa/Khalti wallet receipt.
+
+Rules:
+1. Convert any Devanagari (Nepali) numerals (०१२३४५६७८९) in IDs, account numbers, dates, and amounts to standard ASCII digits (0-9).
+2. Extract transaction_id (e.g. Transaction ID, Ref No, Voucher No, Cheque No, RRN).
+3. Extract payment_date_ad (YYYY-MM-DD) if printed in AD (e.g. "16-Dec-2026, 11:01 PM" -> "2026-12-16") and payment_date_bs (YYYY-MM-DD) if printed in Bikram Sambat.
+4. Classify payment_method strictly as:
+   - "BANK_TRANSFER" for Inter Bank Transfer, ConnectIPS, IPS, RTGS, Fonepay bank transfer, or mobile/internet banking
+   - "ESEWA_KHALTI" for eSewa, Khalti, IME Pay, or wallet transfer
+   - "CHEQUE" for bank cheque / cheque deposit
+   - "CASH" for cash receipt / cash voucher
+5. Extract company_bank_account as the SENDER / PAYER bank & account mask shown in header/footer or "Transaction Account" (e.g. "Global IME Bank (##6720)" or "Nabil Bank A/C").
+6. Extract beneficiary_name, beneficiary_bank, and beneficiary_account when present.
+7. CRITICAL for amounts:
+   - Put the principal amount transferred to the vendor in transaction_amount (labeled "Transaction Amount", "Transfer Amount", "Amount", etc.).
+   - If a separate transfer fee/commission (e.g. "Charge: 8.00") and "Total Amount: 46,208.00" exist, put 46200.00 in transaction_amount, 8.00 in bank_charge, and 46208.00 in total_debited.
+   - If only one amount is shown, put it in transaction_amount and null in bank_charge.
+8. Extract status (e.g. "Success") and remarks / particulars / narration verbatim if present. Leave missing fields null.`;
+
+const GEMINI_PAYMENT_RECEIPT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    transaction_id: { type: 'STRING', nullable: true },
+    payment_date_ad: { type: 'STRING', nullable: true },
+    payment_date_bs: { type: 'STRING', nullable: true },
+    payment_method: {
+      type: 'STRING',
+      enum: ['BANK_TRANSFER', 'CHEQUE', 'CASH', 'ESEWA_KHALTI'],
+    },
+    company_bank_account: { type: 'STRING', nullable: true },
+    beneficiary_name: { type: 'STRING', nullable: true },
+    beneficiary_bank: { type: 'STRING', nullable: true },
+    beneficiary_account: { type: 'STRING', nullable: true },
+    transaction_amount: { type: 'NUMBER', nullable: true },
+    bank_charge: { type: 'NUMBER', nullable: true },
+    total_debited: { type: 'NUMBER', nullable: true },
+    status: { type: 'STRING', nullable: true },
+    remarks: { type: 'STRING', nullable: true },
+  },
+  required: ['payment_method'],
+};
+
+function normalizePaymentMethod(raw: unknown): ExtractedPaymentMethod {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'CHEQUE' || s.includes('CHEQUE') || s.includes('CHECK')) return 'CHEQUE';
+  if (s === 'CASH') return 'CASH';
+  if (
+    s === 'ESEWA_KHALTI' ||
+    s.includes('ESEWA') ||
+    s.includes('KHALTI') ||
+    s.includes('WALLET') ||
+    s.includes('IME PAY')
+  ) {
+    return 'ESEWA_KHALTI';
+  }
+  return 'BANK_TRANSFER';
+}
+
+export function normalizeExtractedPaymentReceipt(raw: any): {
+  extracted: ExtractedPaymentReceiptData;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  const dates = resolveBsAdPair(
+    raw?.payment_date_bs,
+    raw?.payment_date_ad,
+    warnings,
+    'payment'
+  );
+
+  let txAmount = toFiniteNumber(raw?.transaction_amount);
+  const bankCharge = toFiniteNumber(raw?.bank_charge);
+  let totalDebited = toFiniteNumber(raw?.total_debited);
+
+  if (txAmount === null && totalDebited !== null) {
+    txAmount =
+      bankCharge !== null && bankCharge > 0 && totalDebited > bankCharge
+        ? roundMoney(totalDebited - bankCharge)
+        : roundMoney(totalDebited);
+  }
+  if (totalDebited === null && txAmount !== null) {
+    totalDebited =
+      bankCharge !== null && bankCharge > 0 ? roundMoney(txAmount + bankCharge) : roundMoney(txAmount);
+  }
+
+  const transactionId = raw?.transaction_id
+    ? normalizeNepaliDigits(String(raw.transaction_id)).trim() || null
+    : null;
+
+  return {
+    extracted: {
+      transaction_id: transactionId,
+      payment_date_ad: dates.ad,
+      payment_date_bs: dates.bs,
+      payment_method: normalizePaymentMethod(raw?.payment_method),
+      company_bank_account: raw?.company_bank_account
+        ? normalizeNepaliDigits(String(raw.company_bank_account)).trim() || null
+        : null,
+      beneficiary_name: raw?.beneficiary_name ? String(raw.beneficiary_name).trim() || null : null,
+      beneficiary_bank: raw?.beneficiary_bank ? String(raw.beneficiary_bank).trim() || null : null,
+      beneficiary_account: raw?.beneficiary_account
+        ? normalizeNepaliDigits(String(raw.beneficiary_account)).trim() || null
+        : null,
+      transaction_amount: txAmount !== null ? roundMoney(txAmount) : null,
+      bank_charge: bankCharge !== null ? roundMoney(bankCharge) : null,
+      total_debited: totalDebited !== null ? roundMoney(totalDebited) : null,
+      status: raw?.status ? String(raw.status).trim() || null : null,
+      remarks: raw?.remarks ? String(raw.remarks).trim() || null : null,
+    },
+    warnings,
+  };
+}
+
+export async function extractPaymentReceiptFromImage(
+  input: ExtractBillInput
+): Promise<PaymentReceiptExtractionResult> {
+  if (testPaymentExtractorOverride) {
+    return testPaymentExtractorOverride(input);
+  }
+
+  const { parsedRaw, model } = await callGeminiVisionJson({
+    buffer: input.buffer,
+    mimeType: input.mimeType,
+    prompt: GEMINI_PAYMENT_RECEIPT_PROMPT,
+    schema: GEMINI_PAYMENT_RECEIPT_SCHEMA,
+  });
+
+  const { extracted, warnings } = normalizeExtractedPaymentReceipt(parsedRaw);
+  return { extracted, warnings, model };
 }

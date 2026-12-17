@@ -167,6 +167,8 @@ export function RecordPaymentModal({
             value={formState}
             onChange={setFormState}
             remainingBalance={remainingBalance}
+            totalPurchaseAmount={purchase.total_amount}
+            alreadyPaidAmount={purchase.paid_amount}
             disabled={isSubmitting}
           />
 

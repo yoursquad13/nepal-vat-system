@@ -519,6 +519,28 @@ export interface BillExtractionResponse {
   model: string;
 }
 
+export interface ExtractedPaymentReceipt {
+  transaction_id: string | null;
+  payment_date_ad: string | null;
+  payment_date_bs: string | null;
+  payment_method: 'BANK_TRANSFER' | 'CHEQUE' | 'CASH' | 'ESEWA_KHALTI';
+  company_bank_account: string | null;
+  beneficiary_name: string | null;
+  beneficiary_bank: string | null;
+  beneficiary_account: string | null;
+  transaction_amount: number | null;
+  bank_charge: number | null;
+  total_debited: number | null;
+  status: string | null;
+  remarks: string | null;
+}
+
+export interface PaymentReceiptExtractionResponse {
+  extracted: ExtractedPaymentReceipt;
+  warnings: string[];
+  model: string;
+}
+
 export interface InventoryMovement {
   id: number;
   product_id: number;
@@ -1163,6 +1185,14 @@ export const api = {
 
   // Payments
   payments: {
+    extractReceipt: (file: File) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      return apiFetch<PaymentReceiptExtractionResponse>('/api/payments/extract-receipt', {
+        method: 'POST',
+        body: fd,
+      });
+    },
     getVendorSummary: (params?: { vendorId?: number; fromAd?: string; toAd?: string; fiscalYear?: string }) => {
       const sp = new URLSearchParams();
       if (params?.vendorId) sp.set('vendorId', String(params.vendorId));
