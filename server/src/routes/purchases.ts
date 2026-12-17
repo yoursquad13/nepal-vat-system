@@ -16,6 +16,7 @@ import { uploadVatBill, uploadVatBillMemory } from '../utils/upload.js';
 import { extractPurchaseFromBill } from '../services/billExtractor.js';
 import { recordPaymentHandler, handlePaymentSlipUpload } from './payments.js';
 import { receivePurchaseStockHandler } from './inventory.js';
+import { convertNonVatPurchaseToVat13Inclusive } from './vatBills.js';
 
 export const purchasesRouter = Router();
 
@@ -226,8 +227,15 @@ purchasesRouter.get(
       let statusCondition = "p.vat_bill_status = 'VAT BILL PENDING'";
       if (statusParam === 'REJECTED') {
         statusCondition = "p.vat_bill_status = 'VAT BILL REJECTED'";
+      } else if (
+        statusParam === 'NON_VAT' ||
+        statusParam === 'ESTIMATED' ||
+        statusParam === 'NOT_APPLICABLE'
+      ) {
+        statusCondition = "p.vat_bill_status = 'NOT APPLICABLE'";
       } else if (statusParam === 'ALL') {
-        statusCondition = "p.vat_bill_status IN ('VAT BILL PENDING', 'VAT BILL REJECTED')";
+        statusCondition =
+          "p.vat_bill_status IN ('VAT BILL PENDING', 'VAT BILL REJECTED', 'NOT APPLICABLE')";
       }
 
       const conditions: string[] = [
@@ -1817,6 +1825,13 @@ purchasesRouter.post(
           ]
         );
         const newBill = billRes.rows[0];
+
+        const convertNonVatRaw = req.body.convert_non_vat_to_vat ?? req.body.convertNonVatToVat;
+        const shouldConvertNonVat =
+          convertNonVatRaw === true || convertNonVatRaw === 'true' || convertNonVatRaw === '1';
+        if (shouldConvertNonVat && current.tax_type === 'NON_VAT') {
+          await convertNonVatPurchaseToVat13Inclusive(client, current);
+        }
 
         // Update purchase vat_bill_status and vat_bill_uploaded_at
         const updatePurRes = await client.query(

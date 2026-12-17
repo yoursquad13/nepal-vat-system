@@ -33,7 +33,7 @@ export function VatPendingPage() {
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
 
   const [activeTab, setActiveTab] = useState<'PENDING_LIST' | 'CONSOLIDATED'>('PENDING_LIST');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'REJECTED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'REJECTED' | 'NON_VAT'>('ALL');
 
   const [loading, setLoading] = useState<boolean>(true);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
@@ -74,6 +74,7 @@ export function VatPendingPage() {
   const [billNumber, setBillNumber] = useState<string>('');
   const [billDateBs, setBillDateBs] = useState<string>('');
   const [billDateAd, setBillDateAd] = useState<string>('');
+  const [convertNonVatSingle, setConvertNonVatSingle] = useState<boolean>(true);
   const [uploading, setUploading] = useState<boolean>(false);
 
   // Load vendors
@@ -218,12 +219,18 @@ export function VatPendingPage() {
     const totalPurchaseBase = purchases.reduce((acc, p) => acc + (p.purchase_amount || 0), 0);
     const totalVatAtRisk = purchases.reduce((acc, p) => acc + (p.vat_amount || 0), 0);
     const totalGross = purchases.reduce((acc, p) => acc + (p.total_amount || 0), 0);
+    const nonVatPurchases = purchases.filter((p) => p.vat_bill_status === 'NOT APPLICABLE');
+    const nonVatCount = nonVatPurchases.length;
+    const nonVatTotal = nonVatPurchases.reduce((acc, p) => acc + (p.total_amount || 0), 0);
+    const recoverableNonVatVat = Number(((nonVatTotal * 13) / 113).toFixed(2));
 
     return {
       totalPendingCount,
       totalPurchaseBase,
       totalVatAtRisk,
       totalGross,
+      nonVatCount,
+      recoverableNonVatVat,
     };
   }, [purchases, totalCount]);
 
@@ -233,6 +240,7 @@ export function VatPendingPage() {
     setBillNumber(pur.bill_number || '');
     setBillDateBs(pur.purchase_date_bs);
     setBillDateAd(pur.purchase_date_ad);
+    setConvertNonVatSingle(pur.tax_type === 'NON_VAT');
     setBillFile(null);
     setUploadModalOpen(true);
   };
@@ -261,12 +269,15 @@ export function VatPendingPage() {
         fd.append('vat_bill_number', billNumber.trim());
         fd.append('bill_number', billNumber.trim());
       }
+      if (uploadPurchase.tax_type === 'NON_VAT' && convertNonVatSingle) {
+        fd.append('convert_non_vat_to_vat', 'true');
+      }
 
       await api.purchases.uploadVatBill(uploadPurchase.id, fd);
       toastSuccess(`VAT bill attached to ${uploadPurchase.purchase_code}!`, 'VAT Bill Uploaded');
       setUploadModalOpen(false);
       setUploadPurchase(null);
-      fetchVatPending();
+      handleRefreshAll();
     } catch (err: any) {
       toastError(err.message || 'Unable to upload VAT bill file.', 'Upload Failed');
     } finally {
@@ -330,7 +341,7 @@ export function VatPendingPage() {
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Pending &amp; Rejected Bills ({totalCount})
+            Awaiting VAT / Estimated ({totalCount})
           </button>
           <button
             type="button"
@@ -347,22 +358,27 @@ export function VatPendingPage() {
         </div>
 
         {activeTab === 'PENDING_LIST' && (
-          <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[11px] font-semibold">
-            {(['ALL', 'PENDING', 'REJECTED'] as const).map((st) => (
+          <div className="inline-flex flex-wrap rounded-lg bg-white border border-slate-200 p-0.5 text-[11px] font-semibold">
+            {([
+              { id: 'ALL', label: 'All Awaiting VAT' },
+              { id: 'PENDING', label: 'Pending' },
+              { id: 'REJECTED', label: 'Rejected' },
+              { id: 'NON_VAT', label: 'Non-VAT / Estimated' },
+            ] as const).map((st) => (
               <button
-                key={st}
+                key={st.id}
                 type="button"
                 onClick={() => {
-                  setStatusFilter(st);
+                  setStatusFilter(st.id);
                   setSelectedPurchaseIds([]);
                 }}
                 className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  statusFilter === st
+                  statusFilter === st.id
                     ? 'bg-emerald-600 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {st === 'ALL' ? 'Pending + Rejected' : st === 'PENDING' ? 'Pending Only' : 'Rejected Only'}
+                {st.label}
               </button>
             ))}
           </div>
@@ -374,7 +390,7 @@ export function VatPendingPage() {
         {/* Total Pending Count */}
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider">Unreceived VAT Bills</span>
+            <span className="text-xs font-semibold uppercase tracking-wider">Awaiting VAT Bills</span>
             <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
               <Clock className="w-4 h-4" />
             </div>
@@ -382,7 +398,11 @@ export function VatPendingPage() {
           <div className="text-2xl font-bold font-mono text-slate-900 tabular-nums">
             {summaryMetrics.totalPendingCount}
           </div>
-          <p className="text-xs text-slate-500 mt-1">Transactions requiring physical VAT bills</p>
+          <p className="text-xs text-slate-500 mt-1">
+            {summaryMetrics.nonVatCount > 0
+              ? `${summaryMetrics.totalPendingCount - summaryMetrics.nonVatCount} VAT pending/rejected · ${summaryMetrics.nonVatCount} Non-VAT estimated`
+              : 'Transactions awaiting physical VAT bills'}
+          </p>
         </div>
 
         {/* 13% VAT at Risk */}
@@ -396,7 +416,11 @@ export function VatPendingPage() {
           <div className="text-2xl font-bold font-mono text-rose-700 tabular-nums">
             {formatNpr(summaryMetrics.totalVatAtRisk)}
           </div>
-          <p className="text-xs text-rose-600/80 mt-1">Disallowed input tax credit if bills not collected</p>
+          <p className="text-xs text-rose-600/80 mt-1">
+            {summaryMetrics.recoverableNonVatVat > 0
+              ? `+ ~${formatNpr(summaryMetrics.recoverableNonVatVat)} recoverable from Non-VAT bills upon consolidation`
+              : 'Disallowed input tax credit if bills not collected'}
+          </p>
         </div>
 
         {/* Total Purchase Volume */}
@@ -964,6 +988,20 @@ export function VatPendingPage() {
                   setBillDateAd(val.ad);
                 }}
               />
+
+              {uploadPurchase.tax_type === 'NON_VAT' && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={convertNonVatSingle}
+                    onChange={(e) => setConvertNonVatSingle(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Convert from Non-VAT to 13% VAT (Inclusive)</strong> — preserves the exact payable total while recording 13% Input VAT.
+                  </span>
+                </label>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button

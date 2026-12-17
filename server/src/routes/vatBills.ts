@@ -217,6 +217,106 @@ async function fetchHydratedConsolidatedBillById(
   return hydrated[0];
 }
 
+export async function convertNonVatPurchaseToVat13Inclusive(
+  client: pg.PoolClient,
+  purchase: any
+): Promise<void> {
+  if (!purchase || purchase.tax_type !== 'NON_VAT') return;
+  const purchaseId = Number(purchase.id);
+  const stockRes = await client.query(
+    'SELECT COUNT(*)::int AS cnt FROM purchase_items WHERE purchase_id = $1 AND stock_received = TRUE',
+    [purchaseId]
+  );
+  const isFinanciallyLocked =
+    purchase.review_status === 'APPROVED' ||
+    Number(purchase.paid_amount || 0) > 0 ||
+    Number(stockRes.rows[0]?.cnt || 0) > 0;
+
+  if (isFinanciallyLocked) return;
+
+  const itemsRes = await client.query(
+    'SELECT id, quantity, unit_price FROM purchase_items WHERE purchase_id = $1 ORDER BY id ASC',
+    [purchaseId]
+  );
+  const savedDiscount = Number(purchase.discount_amount || 0);
+  if (itemsRes.rows.length > 0) {
+    const lineAmounts = itemsRes.rows.map(
+      (r) => (Number(r.quantity) || 1) * (Number(r.unit_price) || 0)
+    );
+    const grossItems = lineAmounts.reduce((a, b) => a + b, 0);
+    const discCalc = calculateDiscountedPurchase({
+      lineAmounts,
+      enteredAmount:
+        Math.abs(grossItems - (Number(purchase.total_amount) + savedDiscount)) > 0.01
+          ? Number(purchase.total_amount) + savedDiscount
+          : undefined,
+      discountAmount: savedDiscount,
+      taxType: 'VAT_13',
+      mode: 'INCLUSIVE',
+    });
+
+    for (let idx = 0; idx < itemsRes.rows.length; idx++) {
+      const lineCalc = discCalc.items[idx];
+      await client.query(
+        `UPDATE purchase_items
+         SET line_subtotal = $1, line_vat_amount = $2, line_total = $3, updated_at = NOW()
+         WHERE id = $4`,
+        [
+          Number(lineCalc.baseAmount),
+          Number(lineCalc.vatAmount),
+          Number(lineCalc.totalAmount),
+          itemsRes.rows[idx].id,
+        ]
+      );
+    }
+
+    await client.query(
+      `UPDATE purchases
+       SET tax_type = 'VAT_13',
+           vat_calc_mode = 'INCLUSIVE',
+           entered_amount = $1,
+           purchase_amount = $2,
+           vat_amount = $3,
+           total_amount = $4,
+           updated_at = NOW()
+       WHERE id = $5`,
+      [
+        Number(discCalc.enteredAmount),
+        Number(discCalc.purchaseAmount),
+        Number(discCalc.vatAmount),
+        Number(discCalc.totalAmount),
+        purchaseId,
+      ]
+    );
+  } else {
+    const grossEntered = Number(purchase.total_amount) + savedDiscount;
+    const discCalc = calculateDiscountedPurchase({
+      enteredAmount: grossEntered,
+      discountAmount: savedDiscount,
+      taxType: 'VAT_13',
+      mode: 'INCLUSIVE',
+    });
+    await client.query(
+      `UPDATE purchases
+       SET tax_type = 'VAT_13',
+           vat_calc_mode = 'INCLUSIVE',
+           entered_amount = $1,
+           purchase_amount = $2,
+           vat_amount = $3,
+           total_amount = $4,
+           updated_at = NOW()
+       WHERE id = $5`,
+      [
+        Number(discCalc.enteredAmount),
+        Number(discCalc.purchaseAmount),
+        Number(discCalc.vatAmount),
+        Number(discCalc.totalAmount),
+        purchaseId,
+      ]
+    );
+  }
+}
+
 async function linkPurchaseToConsolidatedBill(params: {
   client: pg.PoolClient;
   consolidated: any;
@@ -269,98 +369,7 @@ async function linkPurchaseToConsolidatedBill(params: {
 
   // Optionally convert unlocked NON_VAT estimated purchases to VAT_13 INCLUSIVE keeping exact total_amount
   if (convertNonVatToVat && purchase.tax_type === 'NON_VAT') {
-    const stockRes = await client.query(
-      'SELECT COUNT(*)::int AS cnt FROM purchase_items WHERE purchase_id = $1 AND stock_received = TRUE',
-      [purchaseId]
-    );
-    const isFinanciallyLocked =
-      purchase.review_status === 'APPROVED' ||
-      Number(purchase.paid_amount || 0) > 0 ||
-      Number(stockRes.rows[0]?.cnt || 0) > 0;
-
-    if (!isFinanciallyLocked) {
-      const itemsRes = await client.query(
-        'SELECT id, quantity, unit_price FROM purchase_items WHERE purchase_id = $1 ORDER BY id ASC',
-        [purchaseId]
-      );
-      const savedDiscount = Number(purchase.discount_amount || 0);
-      if (itemsRes.rows.length > 0) {
-        const lineAmounts = itemsRes.rows.map(
-          (r) => (Number(r.quantity) || 1) * (Number(r.unit_price) || 0)
-        );
-        const grossItems = lineAmounts.reduce((a, b) => a + b, 0);
-        const discCalc = calculateDiscountedPurchase({
-          lineAmounts,
-          enteredAmount:
-            Math.abs(grossItems - (Number(purchase.total_amount) + savedDiscount)) > 0.01
-              ? Number(purchase.total_amount) + savedDiscount
-              : undefined,
-          discountAmount: savedDiscount,
-          taxType: 'VAT_13',
-          mode: 'INCLUSIVE',
-        });
-
-        for (let idx = 0; idx < itemsRes.rows.length; idx++) {
-          const lineCalc = discCalc.items[idx];
-          await client.query(
-            `UPDATE purchase_items
-             SET line_subtotal = $1, line_vat_amount = $2, line_total = $3, updated_at = NOW()
-             WHERE id = $4`,
-            [
-              Number(lineCalc.baseAmount),
-              Number(lineCalc.vatAmount),
-              Number(lineCalc.totalAmount),
-              itemsRes.rows[idx].id,
-            ]
-          );
-        }
-
-        await client.query(
-          `UPDATE purchases
-           SET tax_type = 'VAT_13',
-               vat_calc_mode = 'INCLUSIVE',
-               entered_amount = $1,
-               purchase_amount = $2,
-               vat_amount = $3,
-               total_amount = $4,
-               updated_at = NOW()
-           WHERE id = $5`,
-          [
-            Number(discCalc.enteredAmount),
-            Number(discCalc.purchaseAmount),
-            Number(discCalc.vatAmount),
-            Number(discCalc.totalAmount),
-            purchaseId,
-          ]
-        );
-      } else {
-        const grossEntered = Number(purchase.total_amount) + savedDiscount;
-        const discCalc = calculateDiscountedPurchase({
-          enteredAmount: grossEntered,
-          discountAmount: savedDiscount,
-          taxType: 'VAT_13',
-          mode: 'INCLUSIVE',
-        });
-        await client.query(
-          `UPDATE purchases
-           SET tax_type = 'VAT_13',
-               vat_calc_mode = 'INCLUSIVE',
-               entered_amount = $1,
-               purchase_amount = $2,
-               vat_amount = $3,
-               total_amount = $4,
-               updated_at = NOW()
-           WHERE id = $5`,
-          [
-            Number(discCalc.enteredAmount),
-            Number(discCalc.purchaseAmount),
-            Number(discCalc.vatAmount),
-            Number(discCalc.totalAmount),
-            purchaseId,
-          ]
-        );
-      }
-    }
+    await convertNonVatPurchaseToVat13Inclusive(client, purchase);
   }
 
   // Update purchase VAT status & bill dates
@@ -408,7 +417,18 @@ vatBillsRouter.get(
       const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
+      const includeEmpty = req.query.includeEmpty === 'true';
+
       const conditions: string[] = ['1=1'];
+      if (!includeEmpty) {
+        conditions.push(`EXISTS (
+          SELECT 1 FROM vat_bills vb
+          JOIN purchases p ON vb.purchase_id = p.id
+          WHERE vb.consolidated_vat_bill_id = c.id
+            AND vb.is_current = TRUE
+            AND p.is_deleted = FALSE
+        )`);
+      }
       const values: any[] = [];
       let idx = 1;
 

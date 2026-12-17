@@ -11,6 +11,7 @@ import {
   FileText,
   Sparkles,
   Check,
+  Camera,
 } from 'lucide-react';
 import {
   api,
@@ -82,6 +83,7 @@ export function ConsolidatedVatBillModal({
   const [saving, setSaving] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const scanReqIdRef = useRef<number>(0);
 
   // Initialize state when modal opens
@@ -377,6 +379,30 @@ export function ConsolidatedVatBillModal({
           {/* Step 1: Upload Consolidated VAT Bill (Create Mode Only) */}
           {!isManageMode && (
             <div className="space-y-3">
+              {!billFile && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Take Photo</span>
+                  </button>
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleBillFileSelected(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              )}
               <div
                 tabIndex={0}
                 onClick={() => fileInputRef.current?.click()}

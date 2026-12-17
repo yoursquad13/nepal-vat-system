@@ -177,6 +177,23 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
   assert.equal(rejectedList.status, 200);
   assert.ok(rejectedList.body.purchases.some((p: any) => p.id === p1Id));
 
+  // GET /api/purchases/vat-pending?status=NON_VAT finds NON_VAT estimated bills (p2, p3, p4)
+  const nonVatList = await request(app)
+    .get('/api/purchases/vat-pending?status=NON_VAT')
+    .set('Cookie', staffCookie);
+  assert.equal(nonVatList.status, 200);
+  assert.ok(nonVatList.body.purchases.some((p: any) => p.id === p2Id));
+  assert.ok(nonVatList.body.purchases.some((p: any) => p.id === p3Id));
+
+  // GET /api/purchases/vat-pending?status=ALL finds rejected + pending + NON_VAT estimated bills
+  const allAwaitingList = await request(app)
+    .get('/api/purchases/vat-pending?status=ALL')
+    .set('Cookie', staffCookie);
+  assert.equal(allAwaitingList.status, 200);
+  assert.ok(allAwaitingList.body.purchases.some((p: any) => p.id === p1Id));
+  assert.ok(allAwaitingList.body.purchases.some((p: any) => p.id === p2Id));
+  assert.ok(allAwaitingList.body.purchases.some((p: any) => p.id === otherId));
+
   // Reject cross-vendor linking
   const badVendorLink = await request(app)
     .post('/api/vat-bills/consolidated')
@@ -263,4 +280,53 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
     .set('Cookie', staffCookie);
   assert.equal(p4After.status, 200);
   assert.equal(p4After.body.purchase.vat_bill_status, 'VAT BILL PENDING');
+
+  // Upload a single VAT bill on a NON_VAT purchase with convert_non_vat_to_vat=true
+  const p5Res = await request(app)
+    .post('/api/purchases')
+    .set('Cookie', staffCookie)
+    .send({
+      vendor_id: vendorAId,
+      product_summary: 'Single convert Non-VAT bill',
+      purchase_date_ad: '2026-11-25',
+      purchase_date_bs: '2083-08-09',
+      fiscal_year: '2083/84',
+      tax_type: 'NON_VAT',
+      vat_calc_mode: 'EXCLUSIVE',
+      entered_amount: 1130,
+    });
+  assert.equal(p5Res.status, 201);
+  const p5Id = Number(p5Res.body.purchase.id);
+
+  const singleUpload = await request(app)
+    .post(`/api/purchases/${p5Id}/vat-bill`)
+    .set('Cookie', staffCookie)
+    .field('convert_non_vat_to_vat', 'true')
+    .attach('file', Buffer.from([0xff, 0xd8, 0xff, 0xe0]), {
+      filename: 'single-vat.jpg',
+      contentType: 'image/jpeg',
+    });
+  assert.equal(singleUpload.status, 200);
+  assert.equal(singleUpload.body.purchase.tax_type, 'VAT_13');
+  assert.equal(singleUpload.body.purchase.vat_calc_mode, 'INCLUSIVE');
+  assert.equal(singleUpload.body.purchase.purchase_amount, 1000);
+  assert.equal(singleUpload.body.purchase.vat_amount, 130);
+  assert.equal(singleUpload.body.purchase.total_amount, 1130);
+  assert.equal(singleUpload.body.purchase.vat_bill_status, 'VAT BILL RECEIVED');
+
+  // Orphaned consolidated bills (when all linked purchases are soft-deleted) are hidden from default listing
+  for (const pid of [p1Id, p2Id, p3Id]) {
+    const delRes = await request(app)
+      .delete(`/api/purchases/${pid}`)
+      .set('Cookie', adminCookie);
+    assert.equal(delRes.status, 200);
+  }
+  const consAfterDelete = await request(app)
+    .get('/api/vat-bills/consolidated')
+    .set('Cookie', staffCookie);
+  assert.equal(consAfterDelete.status, 200);
+  assert.equal(
+    consAfterDelete.body.consolidated_vat_bills.some((c: any) => c.id === consBill.id),
+    false
+  );
 });

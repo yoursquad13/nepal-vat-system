@@ -974,7 +974,7 @@ export const api = {
       q?: string;
       vendorId?: number;
       fiscalYear?: string;
-      status?: 'PENDING' | 'REJECTED' | 'ALL';
+      status?: 'PENDING' | 'REJECTED' | 'NON_VAT' | 'ALL';
       minDays?: number;
       maxDays?: number;
     }) => {
