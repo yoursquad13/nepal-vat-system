@@ -46,6 +46,7 @@ import { PrintableVoucher } from '../components/PrintableVoucher';
 import { BsAdDatePicker, BsAdDateValue } from '../components/BsAdDatePicker';
 import { ApprovePurchaseModal } from '../components/ApprovePurchaseModal';
 import { ConsolidatedVatBillModal } from '../components/ConsolidatedVatBillModal';
+import { ViewConsolidatedBillsModal, PriceDifferenceBadge } from '../components/ViewConsolidatedBillsModal';
 
 export function PurchaseDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -60,9 +61,18 @@ export function PurchaseDetailPage() {
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [vatBills, setVatBills] = useState<VatBill[]>([]);
   const [consolidatedVatBill, setConsolidatedVatBill] = useState<ConsolidatedVatBill | null>(null);
+  const [consolidatedParent, setConsolidatedParent] = useState<{
+    id: number;
+    purchase_code: string;
+    bill_number: string | null;
+    purchase_date_bs: string;
+    total_amount: number;
+    vat_bill_status: string;
+  } | null>(null);
   const [vendorsList, setVendorsList] = useState<Vendor[]>([]);
   const [consolidatedModalOpen, setConsolidatedModalOpen] = useState<boolean>(false);
   const [managingConsolidated, setManagingConsolidated] = useState<boolean>(false);
+  const [viewConsolidatedOpen, setViewConsolidatedOpen] = useState<boolean>(false);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [companySettings, setCompanySettings] = useState<AppSettings | null>(null);
@@ -117,6 +127,7 @@ export function PurchaseDetailPage() {
       setItems(res.items || []);
       setVatBills(res.vat_bills || []);
       setConsolidatedVatBill(res.consolidated_vat_bill || null);
+      setConsolidatedParent(res.consolidated_parent_purchase || null);
       setPayments(res.payments || []);
       setActivityLogs(res.activity_logs || []);
       if (settingsRes?.settings) setCompanySettings(settingsRes.settings);
@@ -236,6 +247,26 @@ export function PurchaseDetailPage() {
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {/* Top Breadcrumb & Action Toolbar */}
+      {consolidatedParent && (
+        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-emerald-950">
+            <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              This estimated slip has been folded into single Master Consolidated VAT Statement{' '}
+              <strong className="font-mono">{consolidatedParent.purchase_code}</strong>
+              {consolidatedParent.bill_number ? ` (VAT Bill #${consolidatedParent.bill_number})` : ''}.
+            </span>
+          </div>
+          <Link
+            to={`/purchases/${consolidatedParent.id}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
+          >
+            <span>Open Master VAT Statement</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <div className="flex items-center gap-3">
           <Link
@@ -382,6 +413,81 @@ export function PurchaseDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column (2 Cols): Products, Stock Receipt, Payments, Audit Trail */}
         <div className="lg:col-span-2 space-y-6">
+          {/* Master Consolidated Statement Banner & Price Comparison */}
+          {consolidatedVatBill && !consolidatedParent && (
+            <div className="bg-white rounded-xl border border-emerald-200 shadow-xs p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-sm">
+                      Consolidated VAT Statement ({consolidatedVatBill.linked_count} Estimated Bill
+                      {consolidatedVatBill.linked_count === 1 ? '' : 's'} Folded)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Official VAT Bill {consolidatedVatBill.vat_bill_number ? `#${consolidatedVatBill.vat_bill_number}` : ''} •{' '}
+                      13% Input VAT Claim: <strong className="font-mono text-teal-700">{formatNpr(consolidatedVatBill.vat_amount)}</strong>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <PriceDifferenceBadge
+                    differenceAmount={Number(
+                      consolidatedVatBill.difference_amount ??
+                        consolidatedVatBill.variance_amount ??
+                        0
+                    )}
+                    billTotal={consolidatedVatBill.total_amount}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setViewConsolidatedOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>View Consolidated Bills ({consolidatedVatBill.linked_count})</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-sans uppercase text-slate-500 block">
+                    Estimated Bills Sum ({consolidatedVatBill.linked_count})
+                  </span>
+                  <strong className="text-sm text-slate-900 tabular-nums">
+                    {formatNpr(consolidatedVatBill.estimated_total_amount ?? consolidatedVatBill.linked_total_amount)}
+                  </strong>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-sans uppercase text-slate-500 block">
+                    Official VAT Bill Total
+                  </span>
+                  <strong className="text-sm text-slate-900 tabular-nums">
+                    {formatNpr(consolidatedVatBill.total_amount)}
+                  </strong>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-sans uppercase text-slate-500 block">
+                    Price Difference
+                  </span>
+                  <div className="mt-0.5 font-sans">
+                    <PriceDifferenceBadge
+                      differenceAmount={Number(
+                        consolidatedVatBill.difference_amount ??
+                          consolidatedVatBill.variance_amount ??
+                          0
+                      )}
+                      billTotal={consolidatedVatBill.total_amount}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Purchase Particulars & Line Items Table */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between">
@@ -679,27 +785,46 @@ export function PurchaseDetailPage() {
                       Consolidated VAT Bill {consolidatedVatBill.vat_bill_number || `#${consolidatedVatBill.id}`}
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManagingConsolidated(true);
-                      setConsolidatedModalOpen(true);
-                    }}
-                    className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
-                  >
-                    Manage ({consolidatedVatBill.linked_count})
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setViewConsolidatedOpen(true)}
+                      className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                    >
+                      View Bills ({consolidatedVatBill.linked_count})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManagingConsolidated(true);
+                        setConsolidatedModalOpen(true);
+                      }}
+                      className="text-[11px] font-semibold text-slate-600 hover:underline cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-700">
                   <span>
                     Bill Total: <strong>{formatNpr(consolidatedVatBill.total_amount)}</strong>
                   </span>
                   <span>
-                    Linked ({consolidatedVatBill.linked_count}):{' '}
+                    Est. Sum ({consolidatedVatBill.linked_count}):{' '}
                     <strong className="text-emerald-800">
                       {formatNpr(consolidatedVatBill.linked_total_amount)}
                     </strong>
                   </span>
+                </div>
+                <div>
+                  <PriceDifferenceBadge
+                    differenceAmount={Number(
+                      consolidatedVatBill.difference_amount ??
+                        consolidatedVatBill.variance_amount ??
+                        0
+                    )}
+                    billTotal={consolidatedVatBill.total_amount}
+                  />
                 </div>
                 <div className="space-y-1 pt-1 border-t border-emerald-200/70">
                   {consolidatedVatBill.linked_purchases.map((lp) => (
@@ -869,13 +994,32 @@ export function PurchaseDetailPage() {
           setConsolidatedModalOpen(false);
           setManagingConsolidated(false);
         }}
-        onSaved={() => {
-          fetchPurchaseDetails();
+        onSaved={(savedBill) => {
+          if (!managingConsolidated && savedBill.master_purchase_id && savedBill.master_purchase_id !== purchase.id) {
+            navigate(`/purchases/${savedBill.master_purchase_id}`);
+          } else {
+            fetchPurchaseDetails();
+          }
         }}
         vendors={vendorsList}
         initialVendorId={purchase.vendor_id}
         initialPurchaseIds={[purchase.id]}
         existingBill={managingConsolidated ? consolidatedVatBill : null}
+      />
+
+      {/* View Consolidated Bills Modal */}
+      <ViewConsolidatedBillsModal
+        open={viewConsolidatedOpen}
+        onClose={() => setViewConsolidatedOpen(false)}
+        bill={consolidatedVatBill}
+        purchaseId={purchase.id}
+        onPreviewSlip={(vatBillId, title, fileName) =>
+          handleOpenPreview(api.files.vatBillUrl(vatBillId), fileName || 'bill', title)
+        }
+        onManageLinks={() => {
+          setManagingConsolidated(true);
+          setConsolidatedModalOpen(true);
+        }}
       />
 
       {/* Printable Voucher Modal Viewer */}

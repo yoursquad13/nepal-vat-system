@@ -17,6 +17,7 @@ import {
   ExternalLink,
   X,
   Trash2,
+  Layers,
 } from 'lucide-react';
 import { api, Vendor, Purchase, Payment } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -27,6 +28,8 @@ import {
   PaymentStatusBadge,
 } from '../components/StatusBadges';
 import { FilePreviewModal } from '../components/FilePreviewModal';
+import { ConsolidatedVatBillModal } from '../components/ConsolidatedVatBillModal';
+import { ViewConsolidatedBillsModal, PriceDifferenceBadge } from '../components/ViewConsolidatedBillsModal';
 
 export function VendorProfilePage() {
   const { id } = useParams<{ id: string }>();
@@ -83,6 +86,10 @@ export function VendorProfilePage() {
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [previewFilename, setPreviewFilename] = useState<string>('');
   const [previewTitle, setPreviewTitle] = useState<string>('');
+
+  // Consolidated Modals
+  const [viewConsolidatedPurchaseId, setViewConsolidatedPurchaseId] = useState<number | null>(null);
+  const [consolidatedModalOpen, setConsolidatedModalOpen] = useState<boolean>(false);
 
   const fetchVendorDetails = useCallback(async () => {
     if (!vendorId || Number.isNaN(vendorId)) {
@@ -447,12 +454,23 @@ export function VendorProfilePage() {
           </div>
 
           {activeTab === 'purchases' && (
-            <Link
-              to="/purchases/new"
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1"
-            >
-              <span>+ New Purchase</span>
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConsolidatedModalOpen(true)}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                title="Consolidate multiple pending/estimated bills into one official VAT bill statement"
+              >
+                <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                <span>+ Consolidate VAT Bill</span>
+              </button>
+              <Link
+                to="/purchases/new"
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1"
+              >
+                <span>+ New Purchase</span>
+              </Link>
+            </div>
           )}
         </div>
 
@@ -509,6 +527,23 @@ export function VendorProfilePage() {
                             Bill #{p.bill_number}
                           </div>
                         )}
+                        {(p.consolidated_count || 0) > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setViewConsolidatedPurchaseId(p.id)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold cursor-pointer"
+                            >
+                              <Layers className="w-3 h-3 text-emerald-600" />
+                              <span>View Consolidated ({p.consolidated_count})</span>
+                            </button>
+                            <PriceDifferenceBadge
+                              differenceAmount={Number(p.difference_amount || 0)}
+                              billTotal={p.total_amount}
+                              compact
+                            />
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-slate-600">
                         <div className="font-semibold text-slate-800">{p.purchase_date_bs} BS</div>
@@ -539,6 +574,17 @@ export function VendorProfilePage() {
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {(p.consolidated_count || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setViewConsolidatedPurchaseId(p.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-md font-semibold text-[11px] transition-colors cursor-pointer"
+                              title={`View ${p.consolidated_count} consolidated estimated bills inside this VAT statement`}
+                            >
+                              <Layers className="w-3 h-3 text-emerald-600" />
+                              <span>Bills ({p.consolidated_count})</span>
+                            </button>
+                          )}
                           <Link
                             to={`/purchases/${p.id}`}
                             className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-semibold text-[11px] transition-colors"
@@ -944,6 +990,32 @@ export function VendorProfilePage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* View Consolidated Bills Modal */}
+      <ViewConsolidatedBillsModal
+        open={viewConsolidatedPurchaseId !== null}
+        onClose={() => setViewConsolidatedPurchaseId(null)}
+        purchaseId={viewConsolidatedPurchaseId}
+        onPreviewSlip={(vatBillId, title, fileName) => {
+          setPreviewUrl(api.files.vatBillUrl(vatBillId));
+          setPreviewFilename(fileName || 'bill');
+          setPreviewTitle(title);
+          setPreviewOpen(true);
+        }}
+      />
+
+      {/* Consolidate Multiple Bills Into 1 VAT Statement */}
+      {vendor && (
+        <ConsolidatedVatBillModal
+          open={consolidatedModalOpen}
+          onClose={() => setConsolidatedModalOpen(false)}
+          onSaved={() => {
+            fetchVendorDetails();
+          }}
+          vendors={[vendor]}
+          initialVendorId={vendor.id}
+        />
       )}
 
       {/* Payment Slip Document Preview Modal */}

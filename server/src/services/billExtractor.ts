@@ -271,9 +271,36 @@ export function normalizeExtractedBill(raw: any): {
     if (taxableAmount === null && subtotalBeforeDiscount !== null) {
       taxableAmount = roundMoney(Math.max(0, subtotalBeforeDiscount - normalizedDiscountAmount));
     }
-  } else if (taxType === 'VAT_13' && vatCalcMode === 'INCLUSIVE' && totalAmount !== null) {
-    if (vatAmount === null) vatAmount = roundMoney((totalAmount * 13) / 113);
-    if (taxableAmount === null) taxableAmount = roundMoney(totalAmount - vatAmount);
+    if (taxableAmount === null && totalAmount !== null && vatAmount !== null) {
+      taxableAmount = roundMoney(Math.max(0, totalAmount - vatAmount));
+    }
+    if (taxableAmount === null && totalAmount !== null) {
+      taxableAmount = roundMoney(totalAmount / 1.13);
+    }
+    if (vatAmount === null && totalAmount !== null && taxableAmount !== null) {
+      vatAmount = roundMoney(Math.max(0, totalAmount - taxableAmount));
+    } else if (vatAmount === null && taxableAmount !== null) {
+      vatAmount = roundMoney(taxableAmount * 0.13);
+    }
+    if (totalAmount === null && taxableAmount !== null && vatAmount !== null) {
+      totalAmount = roundMoney(taxableAmount + vatAmount);
+    }
+  } else if (taxType === 'VAT_13' && vatCalcMode === 'INCLUSIVE') {
+    if (totalAmount === null && taxableAmount !== null && vatAmount !== null) {
+      totalAmount = roundMoney(taxableAmount + vatAmount);
+    } else if (totalAmount === null && subtotalBeforeDiscount !== null) {
+      totalAmount = roundMoney(Math.max(0, subtotalBeforeDiscount - normalizedDiscountAmount));
+    }
+    if (totalAmount !== null) {
+      if (vatAmount === null && taxableAmount !== null) {
+        vatAmount = roundMoney(Math.max(0, totalAmount - taxableAmount));
+      } else if (vatAmount === null) {
+        vatAmount = roundMoney((totalAmount * 13) / 113);
+      }
+      if (taxableAmount === null) {
+        taxableAmount = roundMoney(Math.max(0, totalAmount - (vatAmount || 0)));
+      }
+    }
   } else if (taxType === 'NON_VAT') {
     vatAmount = 0;
     if (totalAmount !== null && taxableAmount === null) {
@@ -555,61 +582,103 @@ export async function extractPurchaseFromBill(
     );
   }
 
-  const model = (env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
+  const primaryModel = (env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
+  const candidateModels = Array.from(
+    new Set([
+      primaryModel,
+      'gemini-3-flash-preview',
+      'gemini-3.1-flash-lite',
+      'gemini-flash-latest',
+      'gemini-flash-lite-latest',
+    ])
+  );
   const base64Data = input.buffer.toString('base64');
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  let response: globalThis.Response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(45000),
-      body: JSON.stringify({
-        contents: [
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        role: 'user',
+        parts: [
           {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType: input.mimeType,
-                  data: base64Data,
-                },
-              },
-              { text: GEMINI_BILL_PROMPT },
-            ],
+            inlineData: {
+              mimeType: input.mimeType,
+              data: base64Data,
+            },
           },
+          { text: GEMINI_BILL_PROMPT },
         ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_RESPONSE_SCHEMA,
-          temperature: 0.1,
-        },
-      }),
-    });
-  } catch (err: any) {
-    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-      throw new ApiError(504, 'Gemini AI timed out while reading the bill. Please try again.');
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA,
+      temperature: 0.1,
+    },
+  });
+
+  let usedModel = primaryModel;
+  let payload: any = null;
+  let lastError: ApiError | null = null;
+
+  for (const model of candidateModels) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    let response: globalThis.Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(45000),
+        body: requestBody,
+      });
+    } catch (err: any) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        lastError = new ApiError(504, `Gemini AI (${model}) timed out while reading the bill. Please try again.`);
+        continue;
+      }
+      lastError = new ApiError(
+        502,
+        `Failed to connect to Gemini AI service: ${err?.message || 'Network error'}`
+      );
+      continue;
     }
-    throw new ApiError(
-      502,
-      `Failed to connect to Gemini AI service: ${err?.message || 'Network error'}`
-    );
+
+    const parsedPayload: any = await response.json().catch(() => null);
+    if (!response.ok) {
+      const apiErrMsg = parsedPayload?.error?.message || `Gemini API returned HTTP ${response.status}`;
+      if (response.status === 401 || response.status === 403) {
+        throw new ApiError(502, `Gemini API authentication/permission failed: ${apiErrMsg}`);
+      }
+      if (response.status === 429) {
+        lastError = new ApiError(
+          429,
+          `Gemini API rate limit reached on ${model}: ${apiErrMsg}`
+        );
+        continue;
+      }
+      if (response.status === 404 || response.status === 500 || response.status === 503) {
+        lastError = new ApiError(
+          502,
+          `Gemini AI (${model}) temporarily unavailable: ${apiErrMsg}`
+        );
+        continue;
+      }
+      throw new ApiError(502, `Gemini AI could not process this bill: ${apiErrMsg}`);
+    }
+
+    usedModel = model;
+    payload = parsedPayload;
+    lastError = null;
+    break;
   }
 
-  const payload: any = await response.json().catch(() => null);
-  if (!response.ok) {
-    const apiErrMsg = payload?.error?.message || `Gemini API returned HTTP ${response.status}`;
-    if (response.status === 401 || response.status === 403) {
-      throw new ApiError(502, `Gemini API authentication/permission failed: ${apiErrMsg}`);
-    }
-    if (response.status === 429) {
-      throw new ApiError(429, 'Gemini API rate limit reached. Please retry in a moment.');
-    }
-    throw new ApiError(502, `Gemini AI could not process this bill: ${apiErrMsg}`);
+  if (!payload) {
+    throw (
+      lastError ||
+      new ApiError(502, 'All Gemini AI models failed to process this bill. Please try again shortly.')
+    );
   }
 
   const rawText: string | undefined = payload?.candidates?.[0]?.content?.parts
@@ -639,6 +708,6 @@ export async function extractPurchaseFromBill(
     extracted,
     matched_vendor: matchedVendor,
     warnings,
-    model,
+    model: usedModel,
   };
 }

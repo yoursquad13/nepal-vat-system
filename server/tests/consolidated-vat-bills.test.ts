@@ -65,7 +65,7 @@ test.after(async () => {
   await testPool.end();
 });
 
-test('Consolidated VAT bill links N estimated/rejected purchases dynamically, converts Non-VAT to 13% VAT Inclusive, and syncs verification', async () => {
+test('Master Consolidated VAT purchase folds N estimated/rejected bills into 1 VAT statement with difference & restore-on-delete', async () => {
   // Create 3 estimated purchases for Vendor A (mirroring 7990 + 2200 + 11900 = 22090) + 1 extra for dynamic link add
   const p1Res = await request(app)
     .post('/api/purchases')
@@ -207,7 +207,7 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
     });
   assert.equal(badVendorLink.status, 400);
 
-  // Link all 3 estimated purchases (p1, p2, p3) to 1 Consolidated VAT Bill
+  // Consolidate all 3 estimated purchases (p1=7990, p2=2200, p3=11900 -> sum 22090) into 1 Master VAT Purchase (22500 -> +410 diff)
   const createCons = await request(app)
     .post('/api/vat-bills/consolidated')
     .set('Cookie', staffCookie)
@@ -215,10 +215,16 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
     .field('purchase_ids', JSON.stringify([p1Id, p2Id, p3Id]))
     .field('vat_bill_number', '005')
     .field('bill_date_bs', '2083-08-06')
-    .field('taxable_amount', '19548.67')
-    .field('vat_amount', '2541.33')
-    .field('total_amount', '22090.00')
-    .field('convert_non_vat_to_vat', 'true')
+    .field('bill_date_ad', '2026-11-22')
+    .field('taxable_amount', '19911.50')
+    .field('vat_amount', '2588.50')
+    .field('total_amount', '22500.00')
+    .field(
+      'items',
+      JSON.stringify([
+        { product_name: 'Harpic & Cleaning Lot', unit_of_measurement: 'lot', quantity: 1, unit_price: 19911.5 },
+      ])
+    )
     .attach('file', Buffer.from([0xff, 0xd8, 0xff, 0xe0]), {
       filename: 'vat-bill-005.jpg',
       contentType: 'image/jpeg',
@@ -226,35 +232,79 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
 
   assert.equal(createCons.status, 201);
   const consBill = createCons.body.consolidated_vat_bill;
+  const masterId = Number(consBill.master_purchase_id);
+  assert.ok(masterId > 0);
+  assert.ok(consBill.master_purchase_code);
   assert.equal(consBill.vat_bill_number, '005');
   assert.equal(consBill.linked_count, 3);
-  assert.equal(consBill.linked_total_amount, 22090);
-  assert.equal(consBill.variance_amount, 0);
+  assert.equal(consBill.estimated_total_amount, 22090);
+  assert.equal(consBill.total_amount, 22500);
+  assert.equal(consBill.difference_amount, 410);
   assert.equal(consBill.status, 'RECEIVED');
 
-  // Verify p2 (previously NON_VAT with 3 items summing to 2200) converted to VAT_13 INCLUSIVE keeping exact 2200 total
+  // Vendor profile shows ONLY masterId + unlinked p4Id (no double-counting p1/p2/p3)
+  const vendorProfile = await request(app)
+    .get(`/api/vendors/${vendorAId}`)
+    .set('Cookie', staffCookie);
+  assert.equal(vendorProfile.status, 200);
+  const vpPurchaseIds = vendorProfile.body.purchases.map((p: any) => p.id);
+  assert.ok(vpPurchaseIds.includes(masterId));
+  assert.ok(vpPurchaseIds.includes(p4Id));
+  assert.equal(vpPurchaseIds.includes(p1Id), false);
+  assert.equal(vpPurchaseIds.includes(p2Id), false);
+  assert.equal(vpPurchaseIds.includes(p3Id), false);
+  assert.equal(Number(vendorProfile.body.summary.total_amount), 25500); // 22500 + 3000
+
+  const masterVendorRow = vendorProfile.body.purchases.find((p: any) => p.id === masterId);
+  assert.equal(masterVendorRow.consolidated_count, 3);
+  assert.equal(masterVendorRow.difference_amount, 410);
+
+  // Master purchase detail returns hydrated consolidated_vat_bill + items
+  const masterDetail = await request(app)
+    .get(`/api/purchases/${masterId}`)
+    .set('Cookie', staffCookie);
+  assert.equal(masterDetail.status, 200);
+  assert.equal(masterDetail.body.purchase.tax_type, 'VAT_13');
+  assert.equal(masterDetail.body.purchase.vat_amount, 2588.5);
+  assert.equal(masterDetail.body.purchase.total_amount, 22500);
+  assert.equal(masterDetail.body.consolidated_vat_bill.linked_count, 3);
+  assert.equal(masterDetail.body.consolidated_vat_bill.difference_amount, 410);
+  assert.equal(masterDetail.body.items.length, 1);
+
+  // Inspecting a folded child slip returns consolidated_parent_purchase pointing to masterId
   const p2Detail = await request(app)
     .get(`/api/purchases/${p2Id}`)
     .set('Cookie', staffCookie);
   assert.equal(p2Detail.status, 200);
-  assert.equal(p2Detail.body.purchase.tax_type, 'VAT_13');
-  assert.equal(p2Detail.body.purchase.vat_calc_mode, 'INCLUSIVE');
-  assert.equal(p2Detail.body.purchase.total_amount, 2200);
-  assert.equal(p2Detail.body.purchase.vat_bill_status, 'VAT BILL RECEIVED');
-  assert.ok(p2Detail.body.purchase.vat_amount > 250);
+  assert.ok(p2Detail.body.consolidated_parent_purchase);
+  assert.equal(p2Detail.body.consolidated_parent_purchase.id, masterId);
   assert.ok(p2Detail.body.consolidated_vat_bill);
-  assert.equal(p2Detail.body.consolidated_vat_bill.linked_count, 3);
 
-  // Dynamically add 4th purchase (p4) to the same Consolidated VAT Bill
+  // Reports & VAT-pending exclude folded p1/p2/p3
+  const vatPendingAfter = await request(app)
+    .get('/api/purchases/vat-pending?status=ALL')
+    .set('Cookie', staffCookie);
+  assert.equal(vatPendingAfter.status, 200);
+  assert.equal(vatPendingAfter.body.purchases.some((p: any) => p.id === p1Id || p.id === p2Id || p.id === p3Id), false);
+  assert.ok(vatPendingAfter.body.purchases.some((p: any) => p.id === p4Id));
+
+  const vatReportRes = await request(app)
+    .get('/api/reports/vat-summary')
+    .set('Cookie', adminCookie);
+  assert.equal(vatReportRes.status, 200);
+  assert.equal(vatReportRes.body.rows.some((r: any) => r.id === p1Id || r.id === p2Id || r.id === p3Id), false);
+
+  // Dynamically add 4th purchase (p4=3000 -> est sum 25090 vs VAT bill 22500 -> negative difference -2590)
   const expandRes = await request(app)
     .patch(`/api/vat-bills/consolidated/${consBill.id}/links`)
     .set('Cookie', staffCookie)
-    .send({ purchase_ids: [p1Id, p2Id, p3Id, p4Id], convert_non_vat_to_vat: true });
+    .send({ purchase_ids: [p1Id, p2Id, p3Id, p4Id] });
   assert.equal(expandRes.status, 200);
   assert.equal(expandRes.body.consolidated_vat_bill.linked_count, 4);
-  assert.equal(expandRes.body.consolidated_vat_bill.linked_total_amount, 25090);
+  assert.equal(expandRes.body.consolidated_vat_bill.estimated_total_amount, 25090);
+  assert.equal(expandRes.body.consolidated_vat_bill.difference_amount, -2590);
 
-  // Admin verifies Consolidated VAT Bill -> all 4 linked purchases become VAT BILL VERIFIED
+  // Admin verifies Consolidated VAT Bill -> Master & all 4 children become VAT BILL VERIFIED
   const verifyRes = await request(app)
     .post(`/api/vat-bills/consolidated/${consBill.id}/verify`)
     .set('Cookie', adminCookie)
@@ -266,20 +316,26 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
       (lp: any) => lp.vat_bill_status === 'VAT BILL VERIFIED'
     )
   );
+  const masterVerified = await request(app)
+    .get(`/api/purchases/${masterId}`)
+    .set('Cookie', staffCookie);
+  assert.equal(masterVerified.body.purchase.vat_bill_status, 'VAT BILL VERIFIED');
 
-  // Unlink p4 -> p4 returns to VAT BILL PENDING while p1/p2/p3 stay verified
+  // Unlink p4 -> p4 returns to active vendor ledger & difference resets to +410
   const shrinkRes = await request(app)
     .patch(`/api/vat-bills/consolidated/${consBill.id}/links`)
     .set('Cookie', staffCookie)
     .send({ purchase_ids: [p1Id, p2Id, p3Id] });
   assert.equal(shrinkRes.status, 200);
   assert.equal(shrinkRes.body.consolidated_vat_bill.linked_count, 3);
+  assert.equal(shrinkRes.body.consolidated_vat_bill.difference_amount, 410);
 
   const p4After = await request(app)
     .get(`/api/purchases/${p4Id}`)
     .set('Cookie', staffCookie);
   assert.equal(p4After.status, 200);
-  assert.equal(p4After.body.purchase.vat_bill_status, 'VAT BILL PENDING');
+  assert.equal(p4After.body.purchase.vat_bill_status, 'NOT APPLICABLE');
+  assert.equal(p4After.body.purchase.consolidated_into_purchase_id, null);
 
   // Upload a single VAT bill on a NON_VAT purchase with convert_non_vat_to_vat=true
   const p5Res = await request(app)
@@ -314,13 +370,22 @@ test('Consolidated VAT bill links N estimated/rejected purchases dynamically, co
   assert.equal(singleUpload.body.purchase.total_amount, 1130);
   assert.equal(singleUpload.body.purchase.vat_bill_status, 'VAT BILL RECEIVED');
 
-  // Orphaned consolidated bills (when all linked purchases are soft-deleted) are hidden from default listing
-  for (const pid of [p1Id, p2Id, p3Id]) {
-    const delRes = await request(app)
-      .delete(`/api/purchases/${pid}`)
-      .set('Cookie', adminCookie);
-    assert.equal(delRes.status, 200);
-  }
+  // Deleting the Master Consolidated Purchase restores folded children (p1, p2, p3) back to active vendor ledger!
+  const delMasterRes = await request(app)
+    .delete(`/api/purchases/${masterId}`)
+    .set('Cookie', adminCookie);
+  assert.equal(delMasterRes.status, 200);
+
+  const vendorAfterDel = await request(app)
+    .get(`/api/vendors/${vendorAId}`)
+    .set('Cookie', staffCookie);
+  assert.equal(vendorAfterDel.status, 200);
+  const restoredIds = vendorAfterDel.body.purchases.map((p: any) => p.id);
+  assert.equal(restoredIds.includes(masterId), false);
+  assert.ok(restoredIds.includes(p1Id));
+  assert.ok(restoredIds.includes(p2Id));
+  assert.ok(restoredIds.includes(p3Id));
+
   const consAfterDelete = await request(app)
     .get('/api/vat-bills/consolidated')
     .set('Cookie', staffCookie);

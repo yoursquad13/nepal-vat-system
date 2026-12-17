@@ -18,6 +18,9 @@ import {
   Vendor,
   Purchase,
   ConsolidatedVatBill,
+  ExtractedBillLineItem,
+  TaxType,
+  VatCalcMode,
 } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -62,6 +65,7 @@ export function ConsolidatedVatBillModal({
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanBanner, setScanBanner] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
 
   const [vatBillNumber, setVatBillNumber] = useState<string>('');
   const [billDateBs, setBillDateBs] = useState<string>(todayNpt.dateBs);
@@ -70,6 +74,12 @@ export function ConsolidatedVatBillModal({
   const [vatAmount, setVatAmount] = useState<string>('');
   const [totalAmount, setTotalAmount] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+
+  const [extractedItems, setExtractedItems] = useState<ExtractedBillLineItem[]>([]);
+  const [billTaxType, setBillTaxType] = useState<TaxType>('VAT_13');
+  const [billVatCalcMode, setBillVatCalcMode] = useState<VatCalcMode>('EXCLUSIVE');
+  const [billDiscountAmount, setBillDiscountAmount] = useState<number>(0);
+  const [productSummary, setProductSummary] = useState<string>('');
 
   const [convertNonVatToVat, setConvertNonVatToVat] = useState<boolean>(true);
   const [autoVerify, setAutoVerify] = useState<boolean>(false);
@@ -90,9 +100,15 @@ export function ConsolidatedVatBillModal({
   useEffect(() => {
     if (!open) return;
     setScanBanner(null);
+    setScanError(null);
     setPurchaseSearch('');
     setPurchaseFilterMode('UNVERIFIED');
     setBillFile(null);
+    setExtractedItems([]);
+    setBillTaxType('VAT_13');
+    setBillVatCalcMode('EXCLUSIVE');
+    setBillDiscountAmount(0);
+    setProductSummary('');
 
     if (existingBill) {
       setVendorId(existingBill.vendor_id);
@@ -158,21 +174,13 @@ export function ConsolidatedVatBillModal({
     };
   }, [open, vendorId]);
 
-  const handleBillFileSelected = async (rawFile: File) => {
-    const { file: normalized, error } = normalizeBillFileInput(rawFile);
-    if (error || !normalized) {
-      toastError(error || 'Unsupported file type.', 'Invalid File');
-      return;
-    }
-
-    setBillFile(normalized);
-    setScanBanner(null);
-
-    // Automatically extract bill details via Gemini AI
+  const runScanOnFile = async (targetFile: File) => {
     const reqId = ++scanReqIdRef.current;
     setIsScanning(true);
+    setScanBanner(null);
+    setScanError(null);
     try {
-      const res = await api.purchases.extractBill(normalized);
+      const res = await api.purchases.extractBill(targetFile);
       if (scanReqIdRef.current !== reqId) return;
       const ext = res.extracted;
 
@@ -187,23 +195,105 @@ export function ConsolidatedVatBillModal({
         setBillDateBs(ext.purchase_date_bs);
         setBillDateAd(ext.purchase_date_ad);
       }
-      if (ext.taxable_amount !== null) setTaxableAmount(String(ext.taxable_amount));
-      if (ext.vat_amount !== null) setVatAmount(String(ext.vat_amount));
-      if (ext.total_amount !== null) setTotalAmount(String(ext.total_amount));
 
+      const extTaxType: TaxType = ext.tax_type || 'VAT_13';
+      setBillTaxType(extTaxType);
+      setBillVatCalcMode(ext.vat_calc_mode || 'EXCLUSIVE');
+      setBillDiscountAmount(Number(ext.discount_amount || 0));
+      setProductSummary(ext.product_summary || '');
+      setExtractedItems(Array.isArray(ext.line_items) ? ext.line_items : []);
+
+      // Fill Taxable, 13% VAT, Grand Total reliably (with automatic 13% fallback)
+      const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+      let tx = ext.taxable_amount;
+      let vt = ext.vat_amount;
+      let tot = ext.total_amount;
+
+      if (extTaxType === 'NON_VAT') {
+        vt = 0;
+        if (tot !== null && tx === null) tx = tot;
+        if (tx !== null && tot === null) tot = tx;
+      } else {
+        if (tx === null && tot !== null && vt !== null) {
+          tx = round2(Math.max(0, tot - vt));
+        } else if (tx === null && tot !== null) {
+          tx = round2(tot / 1.13);
+        }
+        if (vt === null && tot !== null && tx !== null) {
+          vt = round2(Math.max(0, tot - tx));
+        } else if (vt === null && tx !== null) {
+          vt = round2(tx * 0.13);
+        }
+        if (tot === null && tx !== null && vt !== null) {
+          tot = round2(tx + vt);
+        }
+      }
+
+      if (tx !== null) setTaxableAmount(String(tx));
+      if (vt !== null) setVatAmount(String(vt));
+      if (tot !== null) setTotalAmount(String(tot));
+
+      const itemBadge =
+        Array.isArray(ext.line_items) && ext.line_items.length > 0
+          ? `${ext.line_items.length} item${ext.line_items.length === 1 ? '' : 's'} • `
+          : '';
       setScanBanner(
         res.matched_vendor
-          ? `Read bill #${ext.bill_number || '—'} for ${res.matched_vendor.company_name} (${formatNpr(ext.total_amount || 0)})`
-          : `Read bill #${ext.bill_number || '—'} (${formatNpr(ext.total_amount || 0)}) — select vendor below`
+          ? `Read bill #${ext.bill_number || '—'} for ${res.matched_vendor.company_name} (${itemBadge}13% VAT: ${formatNpr(vt || 0)}, Total: ${formatNpr(tot || 0)})`
+          : `Read bill #${ext.bill_number || '—'} (${itemBadge}13% VAT: ${formatNpr(vt || 0)}, Total: ${formatNpr(tot || 0)})`
       );
-    } catch {
+    } catch (err: any) {
       if (scanReqIdRef.current === reqId) {
-        setScanBanner('File attached. You can fill the VAT bill details manually below.');
+        const msg = err?.message || 'AI could not auto-read this bill image. Please verify or enter the figures below.';
+        setScanError(msg);
+        toastError(msg, 'AI Bill Scan Failed');
       }
     } finally {
       if (scanReqIdRef.current === reqId) {
         setIsScanning(false);
       }
+    }
+  };
+
+  const handleBillFileSelected = async (rawFile: File) => {
+    const { file: normalized, error } = normalizeBillFileInput(rawFile);
+    if (error || !normalized) {
+      toastError(error || 'Unsupported file type.', 'Invalid File');
+      return;
+    }
+
+    setBillFile(normalized);
+    await runScanOnFile(normalized);
+  };
+
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+  const handleTotalAmountChange = (val: string) => {
+    setTotalAmount(val);
+    const tot = Number(val);
+    if (!val.trim() || !Number.isFinite(tot) || tot <= 0) return;
+    const tx = round2(tot / 1.13);
+    const vt = round2(tot - tx);
+    setTaxableAmount(String(tx));
+    setVatAmount(String(vt));
+  };
+
+  const handleTaxableAmountChange = (val: string) => {
+    setTaxableAmount(val);
+    const tx = Number(val);
+    if (!val.trim() || !Number.isFinite(tx) || tx <= 0) return;
+    const vt = round2(tx * 0.13);
+    const tot = round2(tx + vt);
+    setVatAmount(String(vt));
+    setTotalAmount(String(tot));
+  };
+
+  const handleVatAmountChange = (val: string) => {
+    setVatAmount(val);
+    const vt = Number(val);
+    const tx = Number(taxableAmount);
+    if (val.trim() && Number.isFinite(vt) && vt >= 0 && Number.isFinite(tx) && tx > 0) {
+      setTotalAmount(String(round2(tx + vt)));
     }
   };
 
@@ -254,25 +344,36 @@ export function ConsolidatedVatBillModal({
     setSelectedIds((prev) => Array.from(new Set([...prev, ...displayedIds])));
   };
 
-  const selectedPurchasesTotal = useMemo(() => {
+  const { selectedPurchasesTotal, selectedPurchasesVatTotal } = useMemo(() => {
     const byId = new Map<number, Purchase>();
     for (const p of vendorPurchases) byId.set(p.id, p);
     let sum = 0;
+    let vatSum = 0;
     for (const id of selectedIds) {
       const p = byId.get(id);
       if (p) {
         sum += Number(p.total_amount || 0);
+        vatSum += Number(p.vat_amount || 0);
       } else if (existingBill) {
         const linked = existingBill.linked_purchases.find((lp) => lp.id === id);
-        if (linked) sum += Number(linked.total_amount || 0);
+        if (linked) {
+          sum += Number(linked.total_amount || 0);
+          vatSum += Number(linked.vat_amount || 0);
+        }
       }
     }
-    return Number(sum.toFixed(2));
+    return {
+      selectedPurchasesTotal: Number(sum.toFixed(2)),
+      selectedPurchasesVatTotal: Number(vatSum.toFixed(2)),
+    };
   }, [vendorPurchases, selectedIds, existingBill]);
 
+  const printedTaxableNum = Number(taxableAmount) || 0;
+  const printedVatNum = Number(vatAmount) || 0;
   const printedBillTotalNum = Number(totalAmount) || 0;
   const variance = Number((printedBillTotalNum - selectedPurchasesTotal).toFixed(2));
-  const isCloseMatch = printedBillTotalNum > 0 && Math.abs(variance) <= 1;
+  const vatClaimDelta = Number((printedVatNum - selectedPurchasesVatTotal).toFixed(2));
+  const isCloseMatch = printedBillTotalNum > 0 && Math.abs(variance) <= 0.01;
 
   const nonVatSelectedCount = useMemo(() => {
     const selectedSet = new Set(selectedIds);
@@ -321,17 +422,36 @@ export function ConsolidatedVatBillModal({
         if (vatAmount) fd.append('vat_amount', vatAmount);
         if (totalAmount) fd.append('total_amount', totalAmount);
         if (notes.trim()) fd.append('notes', notes.trim());
-        fd.append('convert_non_vat_to_vat', String(convertNonVatToVat));
+        if (productSummary.trim()) fd.append('product_summary', productSummary.trim());
+        fd.append('tax_type', billTaxType);
+        fd.append('vat_calc_mode', billVatCalcMode);
+        if (billDiscountAmount > 0) fd.append('discount_amount', String(billDiscountAmount));
+        if (extractedItems.length > 0) {
+          fd.append(
+            'items',
+            JSON.stringify(
+              extractedItems.map((it) => ({
+                product_name: it.name,
+                unit_of_measurement: it.unit || 'pcs',
+                quantity: it.quantity > 0 ? it.quantity : 1,
+                unit_price: it.unit_price >= 0 ? it.unit_price : 0,
+              }))
+            )
+          );
+        }
         if (isAdmin && autoVerify) {
           fd.append('auto_verify', 'true');
         }
 
         const res = await api.vatBills.createConsolidated(fd);
+        const createdCode = res.consolidated_vat_bill.master_purchase_code
+          ? ` (${res.consolidated_vat_bill.master_purchase_code})`
+          : '';
         toastSuccess(
-          `Linked ${selectedIds.length} purchase(s) to Consolidated VAT Bill${
-            vatBillNumber.trim() ? ` #${vatBillNumber.trim()}` : ''
+          `Consolidated ${selectedIds.length} estimated bill(s) into 1 VAT purchase statement${createdCode}${
+            vatBillNumber.trim() ? ` for Bill #${vatBillNumber.trim()}` : ''
           }.`,
-          'Consolidated VAT Bill Saved'
+          'Consolidated Statement Created'
         );
         onSaved(res.consolidated_vat_bill);
         onClose();
@@ -485,9 +605,38 @@ export function ConsolidatedVatBillModal({
               </div>
 
               {scanBanner && !isScanning && (
-                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>{scanBanner}</span>
+                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">{scanBanner}</span>
+                  </div>
+                  {billFile && (
+                    <button
+                      type="button"
+                      onClick={() => void runScanOnFile(billFile)}
+                      className="text-[11px] font-bold text-emerald-700 hover:underline shrink-0 cursor-pointer"
+                    >
+                      Re-scan AI
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {scanError && !isScanning && (
+                <div className="px-3 py-2 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>{scanError}</span>
+                  </div>
+                  {billFile && (
+                    <button
+                      type="button"
+                      onClick={() => void runScanOnFile(billFile)}
+                      className="px-2 py-0.5 bg-white border border-rose-300 rounded text-[11px] font-bold text-rose-700 hover:bg-rose-100 shrink-0 cursor-pointer"
+                    >
+                      Retry AI Scan
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -538,7 +687,7 @@ export function ConsolidatedVatBillModal({
                     step="0.01"
                     min="0"
                     value={totalAmount}
-                    onChange={(e) => setTotalAmount(e.target.value)}
+                    onChange={(e) => handleTotalAmountChange(e.target.value)}
                     placeholder="0.00"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold font-mono text-slate-900 focus:bg-white focus:outline-emerald-600 tabular-nums"
                   />
@@ -553,7 +702,7 @@ export function ConsolidatedVatBillModal({
                     step="0.01"
                     min="0"
                     value={taxableAmount}
-                    onChange={(e) => setTaxableAmount(e.target.value)}
+                    onChange={(e) => handleTaxableAmountChange(e.target.value)}
                     placeholder="0.00"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:bg-white focus:outline-emerald-600 tabular-nums"
                   />
@@ -561,16 +710,16 @@ export function ConsolidatedVatBillModal({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Printed 13% VAT (Rs.)
+                    Printed 13% VAT Claim (Rs.)
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
                     value={vatAmount}
-                    onChange={(e) => setVatAmount(e.target.value)}
+                    onChange={(e) => handleVatAmountChange(e.target.value)}
                     placeholder="0.00"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:bg-white focus:outline-emerald-600 tabular-nums"
+                    className="w-full px-3 py-2 bg-slate-50 border border-teal-300 rounded-lg text-xs font-bold font-mono text-teal-800 focus:bg-white focus:outline-emerald-600 tabular-nums"
                   />
                 </div>
 
@@ -740,66 +889,109 @@ export function ConsolidatedVatBillModal({
             )}
 
             {/* Live Reconciliation Summary Bar */}
-            <div className="p-3.5 bg-slate-900 text-white rounded-xl flex flex-wrap items-center justify-between gap-4 font-mono text-xs">
+            <div className="p-4 bg-slate-900 text-white rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 font-mono text-xs">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase block font-sans">
-                  Selected Purchases ({selectedIds.length})
+                  Consolidated Est. Bills ({selectedIds.length})
                 </span>
-                <span className="text-base font-bold text-emerald-400 tabular-nums">
+                <span className="text-base font-bold text-white tabular-nums">
                   {formatNpr(selectedPurchasesTotal)}
+                </span>
+                <span className="block text-[10px] text-slate-400 font-sans mt-0.5">
+                  Prior VAT recorded: {formatNpr(selectedPurchasesVatTotal)}
                 </span>
               </div>
 
               <div>
                 <span className="text-[10px] text-slate-400 uppercase block font-sans">
-                  Consolidated VAT Bill Total
+                  13% VAT Claim on Bill
+                </span>
+                <span className="text-base font-bold text-teal-300 tabular-nums">
+                  {printedVatNum > 0 ? formatNpr(printedVatNum) : 'Rs. 0.00'}
+                </span>
+                <span className="block text-[10px] text-slate-400 font-sans mt-0.5">
+                  {printedTaxableNum > 0
+                    ? `Taxable: ${formatNpr(printedTaxableNum)}`
+                    : 'Upload or enter bill amount'}
+                  {vatClaimDelta > 0 && ` (+${formatNpr(vatClaimDelta)} new claim)`}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-[10px] text-slate-400 uppercase block font-sans">
+                  Official VAT Bill Total
                 </span>
                 <span className="text-base font-bold text-slate-100 tabular-nums">
                   {printedBillTotalNum > 0 ? formatNpr(printedBillTotalNum) : 'Not entered'}
                 </span>
+                {extractedItems.length > 0 && (
+                  <span className="block text-[10px] text-emerald-300 font-sans mt-0.5">
+                    {extractedItems.length} line item{extractedItems.length === 1 ? '' : 's'} ready
+                  </span>
+                )}
               </div>
 
               <div>
                 <span className="text-[10px] text-slate-400 uppercase block font-sans">
-                  Reconciliation
+                  Price Difference vs Est. Bills
                 </span>
                 {printedBillTotalNum <= 0 ? (
-                  <span className="text-xs text-slate-400 font-sans">Enter bill total to compare</span>
+                  <span className="text-xs text-slate-400 font-sans">Upload bill or enter total</span>
                 ) : isCloseMatch ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-400 font-bold font-sans">
-                    <CheckCircle2 className="w-4 h-4" />
-                    Exact Match
+                  <span className="inline-flex items-center gap-1.5 mt-0.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-bold font-sans">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Exact Match</span>
                   </span>
+                ) : variance > 0 ? (
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 mt-0.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-bold tabular-nums">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>+{formatNpr(variance)}</span>
+                    </span>
+                    <span className="block text-[10px] text-emerald-300 font-sans mt-0.5">
+                      VAT bill is higher (+{formatNpr(variance)})
+                    </span>
+                  </div>
                 ) : (
-                  <span className="inline-flex items-center gap-1 text-amber-300 font-bold tabular-nums">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    Diff: {variance > 0 ? '+' : ''}
-                    {formatNpr(variance)}
-                  </span>
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 mt-0.5 px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/50 text-rose-300 font-bold tabular-nums">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span>-{formatNpr(Math.abs(variance))}</span>
+                    </span>
+                    <span className="block text-[10px] text-rose-300 font-sans mt-0.5">
+                      VAT bill is less (-{formatNpr(Math.abs(variance))})
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
 
             {/* Options */}
             <div className="space-y-2 pt-1">
-              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={convertNonVatToVat}
-                  onChange={(e) => setConvertNonVatToVat(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                />
-                <span>
-                  <strong>Convert selected Non-VAT estimated purchases to 13% VAT (Inclusive)</strong>
-                  {nonVatSelectedCount > 0 && (
-                    <span className="text-emerald-700 font-semibold">
-                      {' '}
-                      ({nonVatSelectedCount} Non-VAT purchase{nonVatSelectedCount > 1 ? 's' : ''} selected)
-                    </span>
-                  )}{' '}
-                  — preserves the exact payable total while recording 13% Input VAT on unlocked purchases.
-                </span>
-              </label>
+              {isManageMode ? (
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={convertNonVatToVat}
+                    onChange={(e) => setConvertNonVatToVat(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Mark newly linked Non-VAT bills as VAT Verified</strong>
+                    {nonVatSelectedCount > 0 && (
+                      <span className="text-emerald-700 font-semibold">
+                        {' '}
+                        ({nonVatSelectedCount} Non-VAT purchase{nonVatSelectedCount > 1 ? 's' : ''} selected)
+                      </span>
+                    )}
+                  </span>
+                </label>
+              ) : (
+                <div className="px-3 py-2 bg-emerald-50/70 border border-emerald-200 rounded-lg text-xs text-emerald-900">
+                  Consolidates {selectedIds.length} estimated bill{selectedIds.length === 1 ? '' : 's'} into{' '}
+                  <strong>one single VAT Purchase Statement</strong> on the vendor ledger while keeping every original slip viewable inside <em>View Consolidated Bills</em>.
+                </div>
+              )}
 
               {!isManageMode && isAdmin && (
                 <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
@@ -849,8 +1041,8 @@ export function ConsolidatedVatBillModal({
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>
                 {isManageMode
-                  ? `Save Links (${selectedIds.length} Purchase${selectedIds.length === 1 ? '' : 's'})`
-                  : `Link Consolidated VAT Bill to ${selectedIds.length} Purchase${selectedIds.length === 1 ? '' : 's'}`}
+                  ? `Save Links (${selectedIds.length} Bill${selectedIds.length === 1 ? '' : 's'})`
+                  : `Consolidate ${selectedIds.length} Bill${selectedIds.length === 1 ? '' : 's'} into 1 VAT Statement`}
               </span>
             </button>
           </div>

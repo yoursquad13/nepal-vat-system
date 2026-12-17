@@ -305,7 +305,9 @@ export interface VatBill {
 
 export interface ConsolidatedLinkedPurchase {
   id: number;
-  vat_bill_id: number;
+  vat_bill_id: number | null;
+  slip_vat_bill_id?: number | null;
+  slip_original_name?: string | null;
   purchase_code: string;
   bill_number: string | null;
   product_summary: string;
@@ -329,12 +331,16 @@ export interface ConsolidatedVatBill {
   vendor_pan?: string | null;
   vendor_vat?: string | null;
   vendor_phone?: string | null;
+  master_purchase_id?: number | null;
+  master_purchase_code?: string | null;
   vat_bill_number: string | null;
   bill_date_ad: string | null;
   bill_date_bs: string | null;
   taxable_amount: number;
   vat_amount: number;
   total_amount: number;
+  estimated_total_amount?: number;
+  difference_amount?: number;
   file_name: string;
   original_name: string;
   mime_type?: string;
@@ -445,6 +451,11 @@ export interface Purchase {
   paid_at: string | null;
   is_deleted: boolean;
   days_pending?: number;
+  consolidated_into_purchase_id?: number | null;
+  consolidated_vat_bill_id?: number | null;
+  consolidated_count?: number;
+  estimated_total_amount?: number;
+  difference_amount?: number;
   items?: PurchaseItem[];
   vat_bills?: VatBill[];
   payments?: Payment[];
@@ -993,6 +1004,14 @@ export const api = {
         items: PurchaseItem[];
         vat_bills: VatBill[];
         consolidated_vat_bill?: ConsolidatedVatBill | null;
+        consolidated_parent_purchase?: {
+          id: number;
+          purchase_code: string;
+          bill_number: string | null;
+          purchase_date_bs: string;
+          total_amount: number;
+          vat_bill_status: VatBillStatus;
+        } | null;
         payments: Payment[];
         activity_logs: ActivityLog[];
       }>(`/api/purchases/${id}`),

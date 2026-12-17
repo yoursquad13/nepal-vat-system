@@ -184,7 +184,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
             p.payment_status,
             p.review_status
           FROM purchases p
-          WHERE p.vendor_id = $1 AND p.is_deleted = FALSE
+          WHERE p.vendor_id = $1 AND p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
           ORDER BY p.purchase_date_ad DESC, p.id DESC
           LIMIT 5
         `,
@@ -255,7 +255,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
         OR COALESCE(p.remarks, '') ILIKE $1
         OR p.purchase_date_bs ILIKE $1
         OR CAST(p.purchase_date_ad AS TEXT) ILIKE $1
-      ) AND p.is_deleted = FALSE
+      ) AND p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
       ORDER BY p.purchase_date_ad DESC, p.id DESC
       LIMIT 20
     `,

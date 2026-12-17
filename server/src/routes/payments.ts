@@ -467,7 +467,7 @@ export async function getVendorSummaryHandler(
     if (fromBs && !fromAd) fromAd = bsToAd(fromBs);
     if (toBs && !toAd) toAd = bsToAd(toBs);
 
-    const conditions: string[] = ['p.is_deleted = FALSE'];
+    const conditions: string[] = ['p.is_deleted = FALSE', 'p.consolidated_into_purchase_id IS NULL'];
     const values: any[] = [];
     let valIdx = 1;
 

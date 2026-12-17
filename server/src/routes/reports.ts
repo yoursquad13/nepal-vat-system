@@ -159,7 +159,7 @@ async function generateReportData(
 
   switch (reportType) {
     case 'daily-purchases': {
-      const conditions: string[] = ['p.is_deleted = FALSE'];
+      const conditions: string[] = ['p.is_deleted = FALSE', 'p.consolidated_into_purchase_id IS NULL'];
       const params: any[] = [];
 
       if (filters.fromAd && filters.toAd) {
@@ -259,7 +259,7 @@ async function generateReportData(
     }
 
     case 'monthly-purchases': {
-      const conditions: string[] = ['p.is_deleted = FALSE'];
+      const conditions: string[] = ['p.is_deleted = FALSE', 'p.consolidated_into_purchase_id IS NULL'];
       const params: any[] = [];
 
       if (filters.fiscalYear) {
@@ -352,7 +352,7 @@ async function generateReportData(
     }
 
     case 'vendor-purchases': {
-      const joinConditions: string[] = ['p.is_deleted = FALSE'];
+      const joinConditions: string[] = ['p.is_deleted = FALSE', 'p.consolidated_into_purchase_id IS NULL'];
       const params: any[] = [];
 
       if (filters.fromAd && filters.toAd) {
@@ -444,6 +444,7 @@ async function generateReportData(
     case 'vat-pending': {
       const conditions: string[] = [
         'p.is_deleted = FALSE',
+        'p.consolidated_into_purchase_id IS NULL',
         "p.vat_bill_status IN ('VAT BILL PENDING', 'VAT BILL RECEIVED')",
       ];
       const params: any[] = [];
@@ -517,6 +518,7 @@ async function generateReportData(
     case 'payment-pending': {
       const conditions: string[] = [
         'p.is_deleted = FALSE',
+        'p.consolidated_into_purchase_id IS NULL',
         "p.payment_status IN ('PAYMENT PENDING', 'PARTIALLY PAID')",
       ];
       const params: any[] = [];
@@ -591,7 +593,11 @@ async function generateReportData(
     }
 
     case 'paid-bills': {
-      const conditions: string[] = ['p.is_deleted = FALSE', "p.payment_status = 'PAID'"];
+      const conditions: string[] = [
+        'p.is_deleted = FALSE',
+        'p.consolidated_into_purchase_id IS NULL',
+        "p.payment_status = 'PAID'",
+      ];
       const params: any[] = [];
 
       const query = `
@@ -653,7 +659,7 @@ async function generateReportData(
     }
 
     case 'vat-summary': {
-      const conditions: string[] = ['p.is_deleted = FALSE'];
+      const conditions: string[] = ['p.is_deleted = FALSE', 'p.consolidated_into_purchase_id IS NULL'];
       const params: any[] = [];
 
       if (filters.fromAd && filters.toAd) {
@@ -983,6 +989,7 @@ async function generateReportData(
         JOIN vendors v ON pu.vendor_id = v.id
         JOIN products p ON pi.product_id = p.id
         WHERE pu.is_deleted = FALSE
+          AND pu.consolidated_into_purchase_id IS NULL
         GROUP BY v.company_name, p.name, p.sku, p.category, p.unit_of_measurement
         ORDER BY v.company_name ASC, total_spend DESC
       `;

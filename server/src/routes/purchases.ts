@@ -16,7 +16,8 @@ import { uploadVatBill, uploadVatBillMemory } from '../utils/upload.js';
 import { extractPurchaseFromBill } from '../services/billExtractor.js';
 import { recordPaymentHandler, handlePaymentSlipUpload } from './payments.js';
 import { receivePurchaseStockHandler } from './inventory.js';
-import { convertNonVatPurchaseToVat13Inclusive } from './vatBills.js';
+import { convertNonVatPurchaseToVat13Inclusive, fetchChildPurchasesForConsolidated } from './vatBills.js';
+import { applyPrintedRoundingOverride, generateNextPurchaseCode } from '../utils/purchaseHelpers.js';
 
 export const purchasesRouter = Router();
 
@@ -94,6 +95,22 @@ function formatPurchase(row: any) {
     submitted_by: row.submitted_by ? Number(row.submitted_by) : null,
     approved_by: row.approved_by ? Number(row.approved_by) : null,
     vat_verified_by: row.vat_verified_by ? Number(row.vat_verified_by) : null,
+    consolidated_into_purchase_id: row.consolidated_into_purchase_id
+      ? Number(row.consolidated_into_purchase_id)
+      : null,
+    consolidated_vat_bill_id:
+      row.consolidated_vat_bill_id !== undefined && row.consolidated_vat_bill_id !== null
+        ? Number(row.consolidated_vat_bill_id)
+        : undefined,
+    consolidated_count: row.consolidated_count !== undefined ? Number(row.consolidated_count) : undefined,
+    estimated_total_amount:
+      row.estimated_total_amount !== undefined && row.estimated_total_amount !== null
+        ? Number(row.estimated_total_amount)
+        : undefined,
+    difference_amount:
+      row.difference_amount !== undefined && row.difference_amount !== null
+        ? Number(row.difference_amount)
+        : undefined,
     days_pending: row.days_pending !== undefined ? Number(row.days_pending) : undefined,
   };
 }
@@ -110,52 +127,6 @@ function formatPurchaseItem(item: any) {
     line_vat_amount: Number(item.line_vat_amount),
     line_total: Number(item.line_total),
     stock_received_by: item.stock_received_by ? Number(item.stock_received_by) : null,
-  };
-}
-
-function applyPrintedRoundingOverride(params: {
-  taxType: 'VAT_13' | 'NON_VAT';
-  baseAmount: number;
-  calcVatAmount: number;
-  calcTotalAmount: number;
-  exactVatRaw: unknown;
-  exactTotalRaw: unknown;
-}): { vatAmount: number; totalAmount: number } {
-  const hasExactVat =
-    params.exactVatRaw !== undefined &&
-    params.exactVatRaw !== null &&
-    String(params.exactVatRaw).trim() !== '';
-  const hasExactTotal =
-    params.exactTotalRaw !== undefined &&
-    params.exactTotalRaw !== null &&
-    String(params.exactTotalRaw).trim() !== '';
-
-  if (!hasExactVat && !hasExactTotal) {
-    return { vatAmount: params.calcVatAmount, totalAmount: params.calcTotalAmount };
-  }
-
-  const nextVat = hasExactVat ? Number(params.exactVatRaw) : params.calcVatAmount;
-  const nextTotal = hasExactTotal ? Number(params.exactTotalRaw) : params.calcTotalAmount;
-
-  if (Number.isNaN(nextVat) || Number.isNaN(nextTotal) || nextVat < 0 || nextTotal < 0) {
-    throw ApiError.badRequest('Exact printed VAT and total amounts must be non-negative numbers.');
-  }
-  if (params.taxType === 'NON_VAT' && nextVat > 0) {
-    throw ApiError.badRequest('Non-VAT purchases cannot have a non-zero VAT override.');
-  }
-  if (
-    Math.abs(nextVat - params.calcVatAmount) > 5 ||
-    Math.abs(nextTotal - params.calcTotalAmount) > 5 ||
-    Math.abs(nextTotal - (params.baseAmount + nextVat)) > 5
-  ) {
-    throw ApiError.badRequest(
-      'Exact printed VAT/total override differs too much from calculated tax formula (max ±Rs. 5.00 rounding allowance).'
-    );
-  }
-
-  return {
-    vatAmount: Number(nextVat.toFixed(2)),
-    totalAmount: Number(nextTotal.toFixed(2)),
   };
 }
 
@@ -241,6 +212,7 @@ purchasesRouter.get(
       const conditions: string[] = [
         statusCondition,
         'p.is_deleted = FALSE',
+        'p.consolidated_into_purchase_id IS NULL',
       ];
       const values: any[] = [];
       let valIdx = 1;
@@ -335,7 +307,10 @@ purchasesRouter.get(
         if (toBs) toAd = bsToAd(toBs);
       }
 
-      const conditions: string[] = ['p.is_deleted = FALSE'];
+      const conditions: string[] = [
+        'p.is_deleted = FALSE',
+        'p.consolidated_into_purchase_id IS NULL',
+      ];
       const values: any[] = [];
       let valIdx = 1;
 
@@ -426,10 +401,15 @@ purchasesRouter.get(
           v.pan_number AS vendor_pan,
           v.vat_number AS vendor_vat,
           v.contact_number AS vendor_phone,
-          u.full_name AS submitted_by_name
+          u.full_name AS submitted_by_name,
+          cb.id AS consolidated_vat_bill_id,
+          cb.estimated_total_amount,
+          cb.difference_amount,
+          (SELECT COUNT(*)::int FROM purchases cp WHERE cp.consolidated_into_purchase_id = p.id AND cp.is_deleted = FALSE) AS consolidated_count
         FROM purchases p
         JOIN vendors v ON p.vendor_id = v.id
         LEFT JOIN users u ON p.submitted_by = u.id
+        LEFT JOIN consolidated_vat_bills cb ON cb.master_purchase_id = p.id
         WHERE ${whereClause}
         ORDER BY p.purchase_date_ad DESC, p.id DESC
         LIMIT $${valIdx} OFFSET $${valIdx + 1}
@@ -564,85 +544,105 @@ purchasesRouter.get(
         [id]
       );
 
-      // Consolidated VAT Bill details (if current VAT bill is part of a consolidated multi-purchase VAT bill)
+      // Consolidated VAT Bill details (when this purchase is a Master Consolidated VAT Purchase or legacy linked)
       let consolidated_vat_bill = null;
-      const currentConsolidatedBill = vat_bills.find(
-        (b: any) => b.is_current && b.consolidated_vat_bill_id
+      const consMasterId = purchase.consolidated_into_purchase_id || id;
+      const consMasterRes = await pool.query(
+        `SELECT c.*, v.company_name AS vendor_name, mp.purchase_code AS master_purchase_code
+         FROM consolidated_vat_bills c
+         JOIN vendors v ON c.vendor_id = v.id
+         LEFT JOIN purchases mp ON c.master_purchase_id = mp.id
+         WHERE c.master_purchase_id = $1
+         ORDER BY c.id DESC
+         LIMIT 1`,
+        [consMasterId]
       );
-      if (currentConsolidatedBill?.consolidated_vat_bill_id) {
-        const consId = Number(currentConsolidatedBill.consolidated_vat_bill_id);
-        const consRes = await pool.query(
-          `SELECT c.*, v.company_name AS vendor_name
-           FROM consolidated_vat_bills c
-           JOIN vendors v ON c.vendor_id = v.id
-           WHERE c.id = $1`,
-          [consId]
+
+      let consRow = consMasterRes.rows[0] || null;
+      if (!consRow) {
+        const currentConsolidatedBill = vat_bills.find(
+          (b: any) => b.is_current && b.consolidated_vat_bill_id
         );
-        if (consRes.rows.length > 0) {
-          const cons = consRes.rows[0];
-          const siblingsRes = await pool.query(
-            `SELECT
-               vb.id AS vat_bill_id,
-               p.id,
-               p.purchase_code,
-               p.bill_number,
-               p.product_summary,
-               p.purchase_date_bs,
-               p.purchase_date_ad,
-               p.tax_type,
-               p.purchase_amount,
-               p.vat_amount,
-               p.total_amount,
-               p.vat_bill_status,
-               p.review_status,
-               p.payment_status
-             FROM vat_bills vb
-             JOIN purchases p ON vb.purchase_id = p.id
-             WHERE vb.consolidated_vat_bill_id = $1
-               AND vb.is_current = TRUE
-               AND p.is_deleted = FALSE
-             ORDER BY p.purchase_date_ad ASC, p.id ASC`,
-            [consId]
+        if (currentConsolidatedBill?.consolidated_vat_bill_id) {
+          const fallbackRes = await pool.query(
+            `SELECT c.*, v.company_name AS vendor_name, mp.purchase_code AS master_purchase_code
+             FROM consolidated_vat_bills c
+             JOIN vendors v ON c.vendor_id = v.id
+             LEFT JOIN purchases mp ON c.master_purchase_id = mp.id
+             WHERE c.id = $1`,
+            [Number(currentConsolidatedBill.consolidated_vat_bill_id)]
           );
-          const linkedPurchases = siblingsRes.rows.map((r) => ({
-            id: Number(r.id),
-            vat_bill_id: Number(r.vat_bill_id),
-            purchase_code: r.purchase_code,
-            bill_number: r.bill_number,
-            product_summary: r.product_summary,
-            purchase_date_bs: r.purchase_date_bs,
-            purchase_date_ad: formatDateString(r.purchase_date_ad),
-            tax_type: r.tax_type,
-            purchase_amount: Number(r.purchase_amount),
-            vat_amount: Number(r.vat_amount),
-            total_amount: Number(r.total_amount),
-            vat_bill_status: r.vat_bill_status,
-            review_status: r.review_status,
-            payment_status: r.payment_status,
-          }));
-          const linkedTotal = Number(
-            linkedPurchases.reduce((acc, p) => acc + p.total_amount, 0).toFixed(2)
+          consRow = fallbackRes.rows[0] || null;
+        }
+      }
+
+      if (consRow) {
+        const cid = Number(consRow.id);
+        const masterMap = new Map<number, number | null>([
+          [cid, consRow.master_purchase_id ? Number(consRow.master_purchase_id) : null],
+        ]);
+        const childrenByGroup = await fetchChildPurchasesForConsolidated(pool, [cid], masterMap);
+        const linkedPurchases = childrenByGroup[cid] || [];
+        const linkedTotal = Number(
+          linkedPurchases.reduce((acc, lp) => acc + Number(lp.total_amount || 0), 0).toFixed(2)
+        );
+        const estimatedTotal = Number(consRow.estimated_total_amount || linkedTotal);
+        const consTotal = Number(consRow.total_amount || 0);
+        const diffAmount = Number((consTotal - estimatedTotal).toFixed(2));
+        let officialVatBillId: number | null = vat_bills[0]?.id ? Number(vat_bills[0].id) : null;
+        if (consRow.master_purchase_id && Number(consRow.master_purchase_id) !== id) {
+          const mvRes = await pool.query(
+            `SELECT id FROM vat_bills WHERE purchase_id = $1 AND is_current = TRUE ORDER BY id DESC LIMIT 1`,
+            [Number(consRow.master_purchase_id)]
           );
-          consolidated_vat_bill = {
-            id: Number(cons.id),
-            vendor_id: Number(cons.vendor_id),
-            vendor_name: cons.vendor_name,
-            vat_bill_number: cons.vat_bill_number,
-            bill_date_ad: formatDateString(cons.bill_date_ad),
-            bill_date_bs: cons.bill_date_bs,
-            taxable_amount: Number(cons.taxable_amount || 0),
-            vat_amount: Number(cons.vat_amount || 0),
-            total_amount: Number(cons.total_amount || 0),
-            original_name: cons.original_name,
-            file_name: cons.file_name,
-            file_size: Number(cons.file_size),
-            status: cons.status,
-            notes: cons.notes,
-            linked_purchases: linkedPurchases,
-            linked_count: linkedPurchases.length,
-            linked_total_amount: linkedTotal,
-            variance_amount: Number((Number(cons.total_amount || 0) - linkedTotal).toFixed(2)),
-            sample_vat_bill_id: linkedPurchases.length > 0 ? linkedPurchases[0].vat_bill_id : null,
+          if (mvRes.rows.length > 0) {
+            officialVatBillId = Number(mvRes.rows[0].id);
+          }
+        }
+        consolidated_vat_bill = {
+          id: cid,
+          vendor_id: Number(consRow.vendor_id),
+          vendor_name: consRow.vendor_name,
+          master_purchase_id: consRow.master_purchase_id ? Number(consRow.master_purchase_id) : null,
+          master_purchase_code: consRow.master_purchase_code || null,
+          vat_bill_number: consRow.vat_bill_number,
+          bill_date_ad: formatDateString(consRow.bill_date_ad),
+          bill_date_bs: consRow.bill_date_bs,
+          taxable_amount: Number(consRow.taxable_amount || 0),
+          vat_amount: Number(consRow.vat_amount || 0),
+          total_amount: consTotal,
+          estimated_total_amount: estimatedTotal,
+          difference_amount: diffAmount,
+          original_name: consRow.original_name,
+          file_name: consRow.file_name,
+          file_size: Number(consRow.file_size),
+          status: consRow.status,
+          notes: consRow.notes,
+          linked_purchases: linkedPurchases,
+          linked_count: linkedPurchases.length,
+          linked_total_amount: linkedTotal,
+          variance_amount: diffAmount,
+          sample_vat_bill_id: officialVatBillId || linkedPurchases[0]?.vat_bill_id || null,
+        };
+      }
+
+      // If this purchase is a child estimated bill folded into a master consolidated VAT purchase
+      let consolidated_parent_purchase = null;
+      if (purchase.consolidated_into_purchase_id) {
+        const parentRes = await pool.query(
+          `SELECT id, purchase_code, bill_number, purchase_date_bs, total_amount, vat_bill_status
+           FROM purchases WHERE id = $1 AND is_deleted = FALSE`,
+          [purchase.consolidated_into_purchase_id]
+        );
+        if (parentRes.rows.length > 0) {
+          const par = parentRes.rows[0];
+          consolidated_parent_purchase = {
+            id: Number(par.id),
+            purchase_code: par.purchase_code,
+            bill_number: par.bill_number,
+            purchase_date_bs: par.purchase_date_bs,
+            total_amount: Number(par.total_amount),
+            vat_bill_status: par.vat_bill_status,
           };
         }
       }
@@ -652,6 +652,7 @@ purchasesRouter.get(
         items,
         vat_bills,
         consolidated_vat_bill,
+        consolidated_parent_purchase,
         payments,
         activity_logs: logsRes.rows,
       });
@@ -779,7 +780,10 @@ purchasesRouter.post(
       if (billNumber) {
         const dupCheck = await pool.query(
           `SELECT id FROM purchases
-           WHERE vendor_id = $1 AND LOWER(bill_number) = LOWER($2) AND is_deleted = FALSE`,
+           WHERE vendor_id = $1
+             AND LOWER(bill_number) = LOWER($2)
+             AND is_deleted = FALSE
+             AND consolidated_into_purchase_id IS NULL`,
           [vendorId, billNumber]
         );
         if (dupCheck.rows.length > 0) {
@@ -886,32 +890,7 @@ purchasesRouter.post(
 
       // Save inside transaction
       const result = await withTransaction(async (client) => {
-        // Sequential purchase_code generation: PUR-YYYY-XXXX based on BS year
-        const bsYear = purchaseDateBs.split('-')[0];
-        // Concurrency-safe advisory transaction lock by BS year
-        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`purchase_code_${bsYear}`]);
-
-        const prefix = `PUR-${bsYear}-%`;
-
-        const seqRes = await client.query(
-          `SELECT purchase_code
-           FROM purchases
-           WHERE purchase_code LIKE $1
-           ORDER BY id DESC
-           LIMIT 1
-           FOR UPDATE`,
-          [prefix]
-        );
-
-        let nextSeq = 1;
-        if (seqRes.rows.length > 0) {
-          const lastCode = seqRes.rows[0].purchase_code;
-          const match = lastCode.match(/PUR-\d{4}-(\d+)/);
-          if (match && match[1]) {
-            nextSeq = parseInt(match[1], 10) + 1;
-          }
-        }
-        const purchaseCode = `PUR-${bsYear}-${String(nextSeq).padStart(4, '0')}`;
+        const purchaseCode = await generateNextPurchaseCode(client, purchaseDateBs);
 
         // Insert purchase
         const purRes = await client.query(
@@ -1582,6 +1561,27 @@ purchasesRouter.delete(
           [id]
         );
         const deleted = delRes.rows[0];
+
+        // If this was a Master Consolidated VAT Purchase, restore folded child estimated bills to active state
+        const restoredChildrenRes = await client.query(
+          `UPDATE purchases
+           SET consolidated_into_purchase_id = NULL,
+               vat_bill_status = CASE WHEN tax_type = 'NON_VAT' THEN 'NOT APPLICABLE' ELSE 'VAT BILL PENDING' END,
+               updated_at = NOW()
+           WHERE consolidated_into_purchase_id = $1 AND is_deleted = FALSE
+           RETURNING id, purchase_code`,
+          [id]
+        );
+        for (const childRow of restoredChildrenRes.rows) {
+          await logActivity(client, {
+            entityType: 'PURCHASE',
+            entityId: Number(childRow.id),
+            action: 'PURCHASE_UNCONSOLIDATED',
+            summary: `Purchase ${childRow.purchase_code} restored after Master Consolidated Purchase ${deleted.purchase_code} was deleted`,
+            performedBy: req.user!.id,
+            performedByName: req.user!.fullName,
+          });
+        }
 
         await logActivity(client, {
           entityType: 'PURCHASE',

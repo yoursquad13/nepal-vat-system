@@ -117,12 +117,12 @@ vendorsRouter.get(
           COALESCE((
             SELECT COUNT(*)
             FROM purchases p
-            WHERE p.vendor_id = v.id AND p.is_deleted = FALSE
+            WHERE p.vendor_id = v.id AND p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
           ), 0)::int AS total_purchases_count,
           COALESCE((
             SELECT SUM(p.total_amount)
             FROM purchases p
-            WHERE p.vendor_id = v.id AND p.is_deleted = FALSE
+            WHERE p.vendor_id = v.id AND p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
           ), 0)::numeric AS total_amount,
           COALESCE((
             SELECT SUM(pay.amount)
@@ -263,7 +263,7 @@ vendorsRouter.get(
           COALESCE(SUM(total_amount), 0)::numeric AS total_amount,
           COUNT(*) FILTER (WHERE vat_bill_status = 'VAT BILL PENDING' AND tax_type = 'VAT_13')::int AS pending_vat_bills_count
         FROM purchases
-        WHERE vendor_id = $1 AND is_deleted = FALSE`,
+        WHERE vendor_id = $1 AND is_deleted = FALSE AND consolidated_into_purchase_id IS NULL`,
         [vendorId]
       );
       const kpis = kpisRes.rows[0];
@@ -315,9 +315,14 @@ vendorsRouter.get(
           p.review_status,
           p.vat_bill_status,
           p.payment_status,
-          p.created_at
+          p.created_at,
+          cb.id AS consolidated_vat_bill_id,
+          cb.estimated_total_amount,
+          cb.difference_amount,
+          (SELECT COUNT(*)::int FROM purchases cp WHERE cp.consolidated_into_purchase_id = p.id AND cp.is_deleted = FALSE) AS consolidated_count
         FROM purchases p
-        WHERE p.vendor_id = $1 AND p.is_deleted = FALSE
+        LEFT JOIN consolidated_vat_bills cb ON cb.master_purchase_id = p.id
+        WHERE p.vendor_id = $1 AND p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
         ORDER BY p.purchase_date_ad DESC, p.id DESC`,
         [vendorId]
       );
@@ -330,6 +335,16 @@ vendorsRouter.get(
         vat_amount: Number(p.vat_amount),
         total_amount: Number(p.total_amount),
         paid_amount: Number(p.paid_amount),
+        consolidated_vat_bill_id: p.consolidated_vat_bill_id ? Number(p.consolidated_vat_bill_id) : undefined,
+        consolidated_count: Number(p.consolidated_count || 0),
+        estimated_total_amount:
+          p.estimated_total_amount !== null && p.estimated_total_amount !== undefined
+            ? Number(p.estimated_total_amount)
+            : undefined,
+        difference_amount:
+          p.difference_amount !== null && p.difference_amount !== undefined
+            ? Number(p.difference_amount)
+            : undefined,
       }));
 
       // 5. Fetch payments history

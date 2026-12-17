@@ -69,7 +69,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
     }
 
     // 1. Build date filter for purchases
-    const dateConditions: string[] = ['is_deleted = FALSE'];
+    const dateConditions: string[] = ['is_deleted = FALSE', 'consolidated_into_purchase_id IS NULL'];
     const dateParams: any[] = [];
 
     if (fromAd && toAd) {
@@ -106,7 +106,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
         COUNT(*)::int AS count,
         COALESCE(SUM(total_amount), 0)::numeric(14,2) AS amount
       FROM purchases
-      WHERE is_deleted = FALSE
+      WHERE is_deleted = FALSE AND consolidated_into_purchase_id IS NULL
         AND purchase_date_ad >= $1 AND purchase_date_ad <= $2
     `,
       [currentBsMonthRange.fromAd, currentBsMonthRange.toAd]
@@ -168,7 +168,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
             COALESCE(SUM(total_amount), 0)::numeric(14,2) AS total_amount,
             COALESCE(SUM(paid_amount), 0)::numeric(14,2) AS paid_amount
           FROM purchases
-          WHERE is_deleted = FALSE
+          WHERE is_deleted = FALSE AND consolidated_into_purchase_id IS NULL
           GROUP BY SUBSTRING(purchase_date_bs FROM 1 FOR 7)
           ORDER BY bs_year_month ASC
           LIMIT 24
@@ -183,7 +183,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
             COALESCE(SUM(p.total_amount - p.paid_amount), 0)::numeric(14,2) AS outstanding_amount
           FROM purchases p
           JOIN vendors v ON p.vendor_id = v.id
-          WHERE p.is_deleted = FALSE
+          WHERE p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
           GROUP BY v.id, v.company_name
           ORDER BY total_amount DESC
           LIMIT 10
@@ -196,7 +196,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
             COUNT(*) FILTER (WHERE payment_status = 'PARTIALLY PAID')::int AS partial_count,
             COUNT(*) FILTER (WHERE payment_status IN ('PAYMENT PENDING', 'APPROVED'))::int AS unpaid_count
           FROM purchases
-          WHERE is_deleted = FALSE
+          WHERE is_deleted = FALSE AND consolidated_into_purchase_id IS NULL
         `),
         pool.query(`
           SELECT
@@ -205,7 +205,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
             COALESCE(SUM(vat_amount), 0)::numeric(14,2) AS vat_amount,
             COALESCE(SUM(total_amount), 0)::numeric(14,2) AS total_amount
           FROM purchases
-          WHERE is_deleted = FALSE
+          WHERE is_deleted = FALSE AND consolidated_into_purchase_id IS NULL
           GROUP BY vat_bill_status
         `),
         pool.query(`
@@ -229,7 +229,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
             p.submitted_by
           FROM purchases p
           JOIN vendors v ON p.vendor_id = v.id
-          WHERE p.is_deleted = FALSE
+          WHERE p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL
           ORDER BY p.entry_at DESC, p.id DESC
           LIMIT 10
         `),
@@ -345,7 +345,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
           COUNT(*)::int AS my_purchases_count,
           COUNT(*) FILTER (WHERE vat_bill_status IN ('VAT BILL PENDING', 'VAT BILL REJECTED'))::int AS my_pending_vat_count
         FROM purchases
-        WHERE is_deleted = FALSE AND submitted_by = $1
+        WHERE is_deleted = FALSE AND consolidated_into_purchase_id IS NULL AND submitted_by = $1
       `,
         [userId]
       ),
@@ -371,7 +371,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
           p.submitted_by
         FROM purchases p
         JOIN vendors v ON p.vendor_id = v.id
-        WHERE p.is_deleted = FALSE AND p.submitted_by = $1
+        WHERE p.is_deleted = FALSE AND p.consolidated_into_purchase_id IS NULL AND p.submitted_by = $1
         ORDER BY p.entry_at DESC, p.id DESC
         LIMIT 10
       `,
@@ -394,6 +394,7 @@ dashboardRouter.get('/', async (req: Request, res: Response, next: NextFunction)
         FROM purchases p
         JOIN vendors v ON p.vendor_id = v.id
         WHERE p.is_deleted = FALSE
+          AND p.consolidated_into_purchase_id IS NULL
           AND (p.submitted_by = $1 OR p.submitted_by IS NULL)
           AND p.vat_bill_status IN ('VAT BILL PENDING', 'VAT BILL REJECTED')
         ORDER BY p.purchase_date_ad ASC, p.id ASC

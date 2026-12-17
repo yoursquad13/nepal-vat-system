@@ -13,6 +13,7 @@ import {
   X,
   Calendar,
   Trash2,
+  Layers,
 } from 'lucide-react';
 import { api, Purchase, Vendor, User } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -26,6 +27,7 @@ import {
 } from '../components/StatusBadges';
 import { FilePreviewModal } from '../components/FilePreviewModal';
 import { BsAdDatePicker, BsAdDateValue } from '../components/BsAdDatePicker';
+import { ViewConsolidatedBillsModal, PriceDifferenceBadge } from '../components/ViewConsolidatedBillsModal';
 
 type PresetType = 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month_bs' | 'fiscal_year' | 'custom';
 
@@ -34,6 +36,7 @@ export function PurchasesPage() {
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
   const [deletingPurchase, setDeletingPurchase] = useState<Purchase | null>(null);
   const [isDeletingPurchase, setIsDeletingPurchase] = useState<boolean>(false);
+  const [viewConsolidatedPurchaseId, setViewConsolidatedPurchaseId] = useState<number | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Filter States
@@ -472,6 +475,23 @@ export function PurchasesPage() {
                         ) : (
                           <div className="text-[10px] text-slate-400 italic">No bill #</div>
                         )}
+                        {(p.consolidated_count || 0) > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1 font-sans">
+                            <button
+                              type="button"
+                              onClick={() => setViewConsolidatedPurchaseId(p.id)}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold cursor-pointer"
+                            >
+                              <Layers className="w-3 h-3 text-emerald-600" />
+                              <span>View Consolidated ({p.consolidated_count})</span>
+                            </button>
+                            <PriceDifferenceBadge
+                              differenceAmount={Number(p.difference_amount || 0)}
+                              billTotal={p.total_amount}
+                              compact
+                            />
+                          </div>
+                        )}
                       </td>
 
                       {/* Vendor */}
@@ -685,6 +705,19 @@ export function PurchasesPage() {
           </div>
         </div>
       )}
+
+      {/* View Consolidated Bills Modal */}
+      <ViewConsolidatedBillsModal
+        open={viewConsolidatedPurchaseId !== null}
+        onClose={() => setViewConsolidatedPurchaseId(null)}
+        purchaseId={viewConsolidatedPurchaseId}
+        onPreviewSlip={(vatBillId, title, fileName) => {
+          setPreviewUrl(api.files.vatBillUrl(vatBillId));
+          setPreviewFilename(fileName || 'bill');
+          setPreviewTitle(title);
+          setPreviewOpen(true);
+        }}
+      />
 
       {/* File Preview Modal */}
       <FilePreviewModal
